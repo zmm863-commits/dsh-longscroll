@@ -1,0 +1,486 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import vm from 'node:vm'
+import { readFileSync } from 'node:fs'
+
+const SOURCE = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+const plain = (value) => JSON.parse(JSON.stringify(value))
+
+/**
+ * 浏览器半通过 window.__ModuleLoader__.load 注册；这里用 vm + 极小的
+ * __ModuleLoader__/React 桩载入真实 lib/client.js，只测试不依赖 DOM 的纯函数
+ * 与可注入的注册流程。
+ */
+function loadClient({ fetch: fetchImpl, document, console: consoleImpl } = {}) {
+  let definition
+  const window = {
+    __ModuleLoader__: {
+      load(def) { definition = def },
+    },
+    setTimeout,
+    clearTimeout,
+  }
+  const consoleStub = consoleImpl ?? { error() {}, warn() {}, log() {} }
+  const sandbox = {
+    window,
+    console: consoleStub,
+    fetch: fetchImpl ?? (async () => { throw new Error('unexpected fetch') }),
+    document,
+    encodeURIComponent,
+    setTimeout,
+    clearTimeout,
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(SOURCE, sandbox, { filename: 'lib/client.js' })
+  assert.ok(definition, 'client module must call __ModuleLoader__.load')
+  assert.equal(definition.id, 'dsh-longscroll')
+  const react = {
+    createElement: (type, props) => ({ type, props }),
+    useCallback: (fn) => fn,
+    useEffect: () => {},
+    useRef: (value) => ({ current: value }),
+    useState: (value) => [value, () => {}],
+  }
+  const exports = definition.factory((name) => {
+    if (name === 'react') return react
+    throw new Error('unexpected require: ' + name)
+  })
+  return { exports, window, sandbox }
+}
+
+function makeDocument() {
+  const styles = []
+  const removed = []
+  const doc = {
+    head: {
+      appendChild(node) { styles.push(node) },
+    },
+    createElement(tag) {
+      return {
+        tag,
+        dataset: {},
+        textContent: '',
+        remove() { removed.push(this) },
+      }
+    },
+    querySelectorAll() {
+      return styles.filter((node) => node.dataset.plugin === 'dsh-longscroll')
+    },
+  }
+  return { doc, styles, removed }
+}
+
+test('client module exposes apply/inject plus pure functions without touching the DOM at load', () => {
+  const { exports } = loadClient()
+  assert.deepEqual([...exports.inject], ['slots'])
+  assert.equal(typeof exports.apply, 'function')
+  for (const name of ['isInert', 'buttonTitle', 'runRollover', 'readDraft', 'fetchWindowState', 'settingsDraftFromConfig', 'formatProviderThresholds', 'parseProviderThresholds', 'buildSettingsPatch', 'fetchSettingsState', 'postSettings']) {
+    assert.equal(typeof exports[name], 'function', `${name} should be exported for tests`)
+  }
+  assert.equal(exports.SETTINGS_ROUTE, '/dsh-longscroll/settings')
+  assert.equal(exports.COMMAND, '/longscroll')
+  assert.ok(exports.COPY.aria.length > 0)
+  assert.ok(exports.COPY.title.includes('/longscroll'))
+})
+
+test('isInert: missing props or explicit inert state disables; absent/failed state fails open', () => {
+  const { exports } = loadClient()
+  assert.equal(exports.isInert(true, null), true)
+  assert.equal(exports.isInert(true, { ok: true, engineMounted: true, archivable: true }), true)
+  assert.equal(exports.isInert(false, null), false)
+  assert.equal(exports.isInert(false, undefined), false)
+  assert.equal(exports.isInert(false, { ok: false, reason: 'no-live-agent' }), false)
+  assert.equal(exports.isInert(false, { ok: true, engineMounted: false, archivable: true }), true)
+  assert.equal(exports.isInert(false, { ok: true, disabled: true, engineMounted: false, archivable: false }), true)
+  assert.equal(exports.isInert(false, { ok: true, engineMounted: true, archivable: false }), true)
+  assert.equal(exports.isInert(false, { ok: true, engineMounted: true, archivable: true }), false)
+  assert.equal(exports.isInert(false, { ok: true }), false)
+})
+
+test('buttonTitle explains inert reasons and falls back to the command hint', () => {
+  const { exports } = loadClient()
+  const fallback = exports.COPY.title
+  assert.equal(exports.buttonTitle(null), fallback)
+  assert.equal(exports.buttonTitle(undefined), fallback)
+  assert.equal(exports.buttonTitle({ ok: false, reason: 'no-live-agent' }), fallback)
+  assert.equal(exports.buttonTitle({ ok: true, engineMounted: true, archivable: true }), fallback)
+  assert.equal(exports.buttonTitle({ ok: true, disabled: true, engineMounted: false, archivable: false }), '换窗已停用：长卷当前已关闭（在 Settings → 长卷 LongScroll 重新开启）')
+  assert.equal(
+    exports.buttonTitle({ ok: true, engineMounted: false, slotHolder: 'other-compaction' }),
+    '换窗不可用：压缩槽位由other-compaction持有',
+  )
+  assert.equal(
+    exports.buttonTitle({ ok: true, engineMounted: false }),
+    '换窗不可用：压缩槽位由其它压缩引擎持有',
+  )
+  assert.equal(
+    exports.buttonTitle({ ok: true, engineMounted: true, archivable: false, windowNo: 3 }),
+    '窗口 #3 刚开、暂无可归档历史；发送下一条消息后可再次换窗',
+  )
+  assert.equal(
+    exports.buttonTitle({ ok: true, engineMounted: true, archivable: false }),
+    '窗口 #? 刚开、暂无可归档历史；发送下一条消息后可再次换窗',
+  )
+})
+
+test('runRollover submits the command and restores any pre-existing draft', () => {
+  const { exports } = loadClient()
+  const run = (text) => {
+    const ops = []
+    exports.runRollover(text, {
+      setDraft: (value) => ops.push(['draft', value]),
+      submit: () => ops.push(['submit']),
+    })
+    return ops
+  }
+  assert.deepEqual(run(''), [['draft', '/longscroll'], ['submit']])
+  assert.deepEqual(run('my unfinished draft'), [
+    ['draft', '/longscroll'],
+    ['submit'],
+    ['draft', 'my unfinished draft'],
+  ])
+  assert.deepEqual(run('/longscroll'), [['draft', '/longscroll'], ['submit']])
+})
+
+test('readDraft prefers the injected hook, falls back to the snapshot prop, and never returns non-strings', () => {
+  const { exports } = loadClient()
+  let seenState = null
+  const viaHook = exports.readDraft({
+    useInput: (selector) => {
+      seenState = { draft: 'live draft' }
+      return selector(seenState)
+    },
+    input: { draft: 'snapshot draft' },
+  })
+  assert.equal(viaHook, 'live draft')
+  assert.deepEqual(seenState, { draft: 'live draft' })
+  assert.equal(exports.readDraft({ input: { draft: 'snapshot draft' } }), 'snapshot draft')
+  assert.equal(exports.readDraft({ input: { draft: 42 } }), '')
+  assert.equal(exports.readDraft({}), '')
+  assert.equal(exports.readDraft({ useInput: (selector) => selector(null) }), '')
+  assert.equal(
+    exports.readDraft({ useInput: (selector) => selector({ draft: 'hook' }), input: { draft: 'snap' } }),
+    'hook',
+  )
+})
+
+test('fetchWindowState sends an encoded sessionId, returns only object bodies, and fails open to null', async () => {
+  const calls = []
+  const good = {
+    ok: true,
+    engineMounted: true,
+    windowNo: 2,
+    archivable: true,
+  }
+  const { exports } = loadClient({
+    fetch: async (url, init) => {
+      calls.push({ url, init })
+      return { ok: true, async json() { return good } }
+    },
+  })
+  const signal = { aborted: false }
+  assert.deepEqual(await exports.fetchWindowState('session a/b', signal), good)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/dsh-longscroll/state?sessionId=session%20a%2Fb')
+  assert.equal(calls[0].init.signal, signal)
+  assert.deepEqual(Object.keys(calls[0].init), ['signal'])
+
+  const { exports: nonOk } = loadClient({
+    fetch: async () => ({ ok: false, async json() { return good } }),
+  })
+  assert.equal(await nonOk.fetchWindowState('s'), null)
+
+  const { exports: primitive } = loadClient({
+    fetch: async () => ({ ok: true, async json() { return 7 } }),
+  })
+  assert.equal(await primitive.fetchWindowState('s'), null)
+
+  const { exports: badJson } = loadClient({
+    fetch: async () => ({ ok: true, async json() { throw new SyntaxError('bad json') } }),
+  })
+  assert.equal(await badJson.fetchWindowState('s'), null)
+
+  const { exports: offline } = loadClient({
+    fetch: async () => { throw new TypeError('network down') },
+  })
+  assert.equal(await offline.fetchWindowState('s'), null)
+})
+
+test('apply injects the stylesheet and registers the composer button with the expected slot contract', () => {
+  const { doc, styles, removed } = makeDocument()
+  const labels = []
+  const disposers = []
+  const registrations = []
+  const registerDisposals = []
+  const injectCalls = []
+  const slots = {
+    inject(name, factory) {
+      injectCalls.push(name)
+      const yields = []
+      for (const value of factory()) yields.push(value)
+      return () => {
+        injectCalls.push('inject-dispose')
+        for (const fn of yields) if (typeof fn === 'function') fn()
+      }
+    },
+    register(definition, render) {
+      registrations.push({ definition, render })
+      return () => { registerDisposals.push(definition.id) }
+    },
+  }
+  const { exports } = loadClient({ document: doc })
+  const ctx = {
+    effect(fn, label) {
+      labels.push(label)
+      const result = fn()
+      if (typeof result === 'function') disposers.push(result)
+      return () => {}
+    },
+    slots,
+  }
+  exports.apply(ctx)
+  assert.deepEqual(labels, ['dsh-longscroll: styles', 'dsh-longscroll: composer button', 'dsh-longscroll: settings section'])
+  assert.equal(styles.length, 1)
+  assert.equal(styles[0].dataset.plugin, 'dsh-longscroll')
+  assert.ok(styles[0].textContent.includes('button.dls-btn'))
+  assert.deepEqual(injectCalls, ['conversation.input.right', 'settings.section'])
+  assert.equal(registrations.length, 2)
+  const button = registrations.find((entry) => entry.definition.name === 'conversation.input.right')
+  assert.ok(button)
+  assert.equal(button.definition.id, 'dsh-longscroll-button')
+  assert.equal(button.definition.order, 90)
+  const injected = button.definition.inject('session-xyz')
+  assert.equal(injected.sessionId, 'session-xyz')
+  assert.deepEqual(Object.keys(injected), ['sessionId'])
+  assert.equal(typeof button.render, 'function')
+  assert.doesNotThrow(() => button.render({ sessionId: 'session-xyz' }))
+  const section = registrations.find((entry) => entry.definition.name === 'settings.section')
+  assert.ok(section, 'settings.section registration expected')
+  assert.equal(section.definition.id, 'longscroll')
+  assert.equal(section.definition.order, 60)
+  assert.equal(section.definition.label(), '长卷 LongScroll')
+  assert.deepEqual(Object.keys(section.definition.inject()), [])
+  assert.equal(typeof section.render, 'function')
+
+  for (const dispose of disposers) dispose()
+  assert.equal(removed.length, 1)
+  assert.equal(removed[0], styles[0])
+  assert.deepEqual(registerDisposals, ['dsh-longscroll-button', 'longscroll'])
+  assert.ok(injectCalls.includes('inject-dispose'))
+})
+
+test('apply replaces a previously injected stylesheet on re-apply', () => {
+  const { doc, styles, removed } = makeDocument()
+  const { exports } = loadClient({ document: doc })
+  const makeCtx = () => ({
+    effect(fn) {
+      const result = fn()
+      return typeof result === 'function' ? result : () => {}
+    },
+  })
+  exports.apply(makeCtx())
+  assert.equal(styles.length, 1)
+  exports.apply(makeCtx())
+  assert.equal(styles.length, 2)
+  assert.equal(removed.length, 1)
+  assert.equal(removed[0], styles[0])
+  assert.equal(styles[1].dataset.plugin, 'dsh-longscroll')
+})
+
+test('apply without the slots service only injects styles and logs the missing service', () => {
+  const { doc, styles } = makeDocument()
+  const errors = []
+  const labels = []
+  const { exports } = loadClient({
+    document: doc,
+    console: { error: (message) => errors.push(message), warn() {}, log() {} },
+  })
+  const ctx = {
+    effect(fn, label) {
+      labels.push(label)
+      return fn()
+    },
+  }
+  assert.doesNotThrow(() => exports.apply(ctx))
+  assert.deepEqual(labels, ['dsh-longscroll: styles'])
+  assert.equal(styles.length, 1)
+  assert.equal(errors.length, 1)
+  assert.ok(String(errors[0]).includes('no slots service'))
+})
+
+test('apply survives slot registration failure and reports it once', () => {
+  const { doc, styles } = makeDocument()
+  const errors = []
+  const labels = []
+  const { exports } = loadClient({
+    document: doc,
+    console: { error: (message) => errors.push(message), warn() {}, log() {} },
+  })
+  const slots = {
+    inject() { throw new Error('slot boom') },
+    register() { throw new Error('should not be reached') },
+  }
+  const ctx = {
+    effect(fn, label) {
+      labels.push(label)
+      return fn()
+    },
+    slots,
+  }
+  assert.doesNotThrow(() => exports.apply(ctx))
+  assert.deepEqual(labels, ['dsh-longscroll: styles', 'dsh-longscroll: composer button', 'dsh-longscroll: settings section'])
+  assert.equal(styles.length, 1)
+  assert.equal(errors.length, 2)
+  assert.ok(String(errors[0]).includes('button slot registration failed'))
+  assert.ok(String(errors[1]).includes('settings section registration failed'))
+})
+
+test('apply tolerates a missing document (style effect is a no-op)', () => {
+  const labels = []
+  const { exports } = loadClient()
+  const ctx = {
+    effect(fn, label) {
+      labels.push(label)
+      return fn()
+    },
+    slots: {
+      inject(name, factory) {
+        for (const _ of factory()) { /* drain */ }
+        return () => {}
+      },
+      register() { return () => {} },
+    },
+  }
+  assert.doesNotThrow(() => exports.apply(ctx))
+  assert.deepEqual(labels, ['dsh-longscroll: styles', 'dsh-longscroll: composer button', 'dsh-longscroll: settings section'])
+})
+
+test('composer button embeds the white-cat PNG and no longer ships the vortex texture', () => {
+  const { doc, styles } = makeDocument()
+  const { exports } = loadClient({ document: doc })
+  const ctx = {
+    effect(fn) { return fn() },
+    slots: {
+      inject(name, factory) {
+        for (const _ of factory()) { /* drain */ }
+        return () => {}
+      },
+      register() { return () => {} },
+    },
+  }
+  exports.apply(ctx)
+  assert.equal(styles.length, 1)
+  const css = styles[0].textContent
+  assert.ok(css.includes('button.dls-btn'))
+  assert.ok(css.includes('dls-cat-pop'))
+  assert.ok(css.includes('border:1.5px solid rgba(255,214,140,.85)'))
+  assert.ok(!css.includes('dls-vortex-spin'), 'old spin animation must be gone')
+  assert.ok(!css.includes('data:image/jpeg;base64,'), 'old vortex JPEG must be gone')
+  assert.ok(!css.includes('.dls-btn::after'), 'no vortex overlay pseudo-element on the button')
+  const match = /url\("data:image\/png;base64,([A-Za-z0-9+/=]+)"\)/.exec(css)
+  assert.ok(match, 'stylesheet must embed a PNG data URI')
+  const embedded = Buffer.from(match[1], 'base64')
+  const onDisk = readFileSync(new URL('../assets/button-cat.png', import.meta.url))
+  assert.ok(embedded.equals(onDisk), 'embedded button PNG must match assets/button-cat.png byte for byte')
+  assert.equal(embedded.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+  assert.equal(embedded.readUInt32BE(16), 64)
+  assert.equal(embedded.readUInt32BE(20), 64)
+})
+
+test('settings helpers: draft conversion, provider parsing, patch building and validation', () => {
+  const { exports } = loadClient()
+  const draft = exports.settingsDraftFromConfig({
+    enabled: false,
+    auto: true,
+    thresholdRatio: 0.72,
+    minAddedTokens: 1000,
+    fallbackBufferTokens: 2048,
+    maxToolOutputTokens: 4096,
+    autoContinue: false,
+    maxConsecutiveRecoveries: 3,
+    requireNotes: true,
+    keepCurrentTurn: false,
+    pinnedConstraints: ['规则 A'],
+    maxNotesTokens: 2500,
+    providerThresholds: { 'kiro-vision': 0.7, azure: 0.8 },
+    notesDir: '/tmp/notes',
+    retainRatio: 0.1,
+  })
+  assert.deepEqual(plain(draft), {
+    enabled: false,
+    auto: true,
+    thresholdRatio: '0.72',
+    minAddedTokens: '1000',
+    fallbackBufferTokens: '2048',
+    maxToolOutputTokens: '4096',
+    autoContinue: false,
+    maxConsecutiveRecoveries: '3',
+    requireNotes: true,
+    keepCurrentTurn: false,
+    pinnedConstraints: ['规则 A'],
+    maxNotesTokens: '2500',
+    providerThresholds: 'kiro-vision: 0.7\nazure: 0.8',
+    notesDir: '/tmp/notes',
+  })
+  assert.equal(exports.formatProviderThresholds(null), '')
+  assert.equal(exports.formatProviderThresholds({}), '')
+  assert.deepEqual(plain(exports.parseProviderThresholds('')), {})
+  assert.deepEqual(plain(exports.parseProviderThresholds('kiro-vision: 0.75\nazure=0.8, qwen:0.6')), { 'kiro-vision': 0.75, azure: 0.8, qwen: 0.6 })
+  assert.throws(() => exports.parseProviderThresholds('bad line'), /provider: 比例/)
+  assert.throws(() => exports.parseProviderThresholds('kiro-vision: nope'), /行无效/)
+
+  const patch = exports.buildSettingsPatch({ ...draft, pinnedConstraints: ['  规则 A  ', '   '], notesDir: '  ' })
+  assert.equal(patch.thresholdRatio, 0.72)
+  assert.equal(patch.maxConsecutiveRecoveries, 3)
+  assert.deepEqual(plain(patch.pinnedConstraints), ['规则 A'])
+  assert.deepEqual(plain(patch.providerThresholds), { 'kiro-vision': 0.7, azure: 0.8 })
+  assert.equal(patch.notesDir, null)
+  assert.equal(patch.keepCurrentTurn, false)
+  assert.equal(patch.requireNotes, true)
+  assert.throws(() => exports.buildSettingsPatch({ ...draft, thresholdRatio: 'abc' }), /必须是数字/)
+  assert.throws(() => exports.buildSettingsPatch({ ...draft, pinnedConstraints: Array.from({ length: 9 }, (_, i) => 'r' + i) }), /最多 8 条/)
+  assert.throws(() => exports.buildSettingsPatch({ ...draft, pinnedConstraints: ['x'.repeat(241)] }), /最长 240 字/)
+  const defaults = exports.settingsDraftFromConfig({})
+  assert.equal(defaults.enabled, true)
+  assert.equal(defaults.thresholdRatio, '0.75')
+  assert.equal(defaults.providerThresholds, '')
+  assert.equal(defaults.notesDir, '')
+})
+
+test('settings helpers: fetchSettingsState and postSettings handle ok, errors and network failure', async () => {
+  const calls = []
+  const { exports } = loadClient({
+    fetch: async (url, init) => {
+      calls.push({ url, init })
+      return { ok: true, status: 200, async json() { return { ok: true, config: {}, writable: true } } }
+    },
+  })
+  const view = await exports.fetchSettingsState()
+  assert.equal(view.data.ok, true)
+  assert.equal(calls[0].url, '/dsh-longscroll/settings')
+  assert.equal(calls[0].init.method, undefined)
+  const posted = await exports.postSettings({ patch: { auto: false } })
+  assert.equal(posted.ok, true)
+  assert.equal(calls[1].url, '/dsh-longscroll/settings')
+  assert.equal(calls[1].init.method, 'POST')
+  assert.equal(calls[1].init.headers['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(calls[1].init.body), { patch: { auto: false } })
+
+  const { exports: failing } = loadClient({
+    fetch: async () => ({ ok: false, status: 422, async json() { return { ok: false, error: 'thresholdRatio 必须小于 1' } } }),
+  })
+  assert.deepEqual(plain(await failing.fetchSettingsState()), { error: 'thresholdRatio 必须小于 1' })
+  assert.deepEqual(plain(await failing.postSettings({ patch: {} })), { error: 'thresholdRatio 必须小于 1' })
+
+  const { exports: badJson } = loadClient({
+    fetch: async () => ({ ok: true, status: 200, async json() { throw new SyntaxError('bad') } }),
+  })
+  assert.equal((await badJson.fetchSettingsState()).error, '读取设置失败（HTTP 200）')
+  assert.equal((await badJson.postSettings({ reset: true })).error, '保存失败（HTTP 200）')
+
+  const { exports: offline } = loadClient({
+    fetch: async () => { throw new TypeError('network down') },
+  })
+  assert.ok((await offline.fetchSettingsState()).error.includes('network down'))
+  assert.ok((await offline.postSettings({ reset: true })).error.includes('network down'))
+})

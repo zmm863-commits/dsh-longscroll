@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "dsh-longscroll": ["./types/index.d.ts"],
+      "dsh-longscroll/engine": ["./types/engine.d.ts"],
+      "dsh-longscroll/client": ["./types/client.d.ts"]
+    }
+  },
+  "include": ["types/*.d.ts", "type-test/*.ts"]
+}

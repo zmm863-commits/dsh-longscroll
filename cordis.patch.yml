@@ -1,0 +1,25 @@
+# dsh-longscroll bundle patch：在 profile 上装配「上下文窗口自动管理」
+# （四个工具 + 换窗引擎 + 预算提醒 + 输入框按钮）。
+# 另见 presets/longscroll.patch.yml：把 Web/Desktop 的 shipped preset 内的摘要式
+# 压缩后端替换为 dsh-longscroll/engine（engine-only, auto:false），使自动换窗在
+# preset 会话里也由 host 引擎统一驱动；由 scripts/sync-presets.mjs 生成。
+#
+# 可选配置键（全部可选，默认值即上线行为，详见 README）：
+#   keepCurrentTurn: true   自动压力换窗保留当前整个 turn
+#   requireNotes: false     写前门禁（无笔记时 new_context 拒绝、自动换窗等到可用墙）
+#   pinnedConstraints: []   固定规则：每次换窗都写进锚点
+#   maxNotesTokens: 4000    ctx_notes 单次写入上限（超限拒绝）
+# - insert:
+#     - id: dsh-longscroll
+#       name: 'dsh-longscroll'
+#       config:
+#         enabled: true
+#         auto: true
+#         thresholdRatio: 0.75
+#         minAddedTokens: 100000
+#         fallbackBufferTokens: 8192
+#         maxToolOutputTokens: 8192
+#         notesDir: /custom/path/dsh-longscroll-notes
+- insert:
+    - id: dsh-longscroll
+      name: 'dsh-longscroll'

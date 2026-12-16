@@ -1,0 +1,61 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { SESSION_LEDGER_LIMIT, framedCheckpointTokenEstimate, mergeSessionLedger, windowAvailability } from '../lib/state.js'
+
+test('mergeSessionLedger moves the newest session last and bounds the ledger', () => {
+  let ledger = {}
+  for (let i = 0; i < SESSION_LEDGER_LIMIT + 3; i += 1) ledger = mergeSessionLedger(ledger, `s${i}`, { at: `t${i}` })
+  const keys = Object.keys(ledger)
+  assert.equal(keys.length, SESSION_LEDGER_LIMIT)
+  assert.equal(keys.at(-1), `s${SESSION_LEDGER_LIMIT + 2}`)
+  assert.equal(keys.includes('s0'), false)
+
+  ledger = mergeSessionLedger({ a: { x: 1, y: 2 } }, 'a', { y: 3 })
+  assert.deepEqual(ledger, { a: { x: 1, y: 3 } })
+  assert.deepEqual(Object.keys(mergeSessionLedger({ a: {}, b: {} }, 'a', { c: 1 })), ['b', 'a'])
+})
+
+test('framedCheckpointTokenEstimate uses the estimator and adds a safety margin', () => {
+  let seen = null
+  const estimate = (message) => {
+    seen = message
+    return 100
+  }
+  assert.equal(framedCheckpointTokenEstimate(estimate), 148)
+  assert.equal(seen.role, 'user')
+  assert.equal(seen.content.length, 3)
+  assert.ok(seen.content[1].text.includes('[longscroll rollover] Context window #100 opened.'))
+  const fallback = framedCheckpointTokenEstimate()
+  assert.ok(fallback > 48)
+  assert.equal(framedCheckpointTokenEstimate(() => { throw new Error('meter down') }), fallback)
+})
+
+test('windowAvailability falls back to the text heuristic without priced nodes', () => {
+  const events = [
+    { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: 'hello' }] } },
+    { seq: 2, type: 'compaction/summary', data: { summary: 'x', shadowedSeqs: [] } },
+  ]
+  assert.deepEqual(windowAvailability(events, null), { windowNo: 2, archivable: true })
+  const onlySummary = [{ seq: 2, type: 'compaction/summary', data: { summary: 'x', shadowedSeqs: [] } }]
+  assert.deepEqual(windowAvailability(onlySummary, []), { windowNo: 2, archivable: false })
+})
+
+test('windowAvailability compares priced surface mass against the framed checkpoint', () => {
+  const events = [
+    { seq: 1, type: 'system/message' },
+    { seq: 2, type: 'user/message' },
+    { seq: 3, type: 'assistant/message' },
+    { seq: 4, type: 'user/message' },
+  ]
+  const priced = [
+    { seq: 1, tokens: 500 },
+    { seq: 2, tokens: 200 },
+    { seq: 3, tokens: 300 },
+    { seq: 4, tokens: 900 },
+  ]
+  // Keep-last semantics: the newest node (900) is never shadowed.
+  assert.deepEqual(windowAvailability(events, priced, 400), { windowNo: 1, archivable: true })
+  assert.deepEqual(windowAvailability(events, priced, 600), { windowNo: 1, archivable: false })
+  // Too little surface after the head is empty.
+  assert.deepEqual(windowAvailability(events.slice(0, 2), priced.slice(0, 2), 1), { windowNo: 1, archivable: false })
+})
