@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ManualCompactionError } from '@deepseek-ai/dsh-compaction'
-import { executeLongscroll, expectedFailure } from '../lib/command.js'
+import { executeLongscroll, expectedFailure, registerLongscrollCommand } from '../lib/command.js'
 
 const base = Date.UTC(2026, 11, 15, 10, 0, 0)
 const summary = { type: 'compaction/summary', data: { summary: [{ type: 'text', text: '[longscroll rollover] Context window #2 opened.' }] } }
@@ -113,4 +113,87 @@ test('expectedFailure maps the size invariant into the specific receipt', () => 
 
 test('manual compaction event input is visible to the stale/freshness helpers (sanity)', () => {
   assert.equal(summary.type, 'compaction/summary')
+})
+
+test('executeLongscroll queues a busy manual switch instead of dropping the request', async () => {
+  const busy = new ManualCompactionError('busy', 'busy')
+  let queueCalls = 0
+  let busySeen = 0
+  const d = deps({
+    engine: { compactNow: async () => { busySeen += 1; throw busy } },
+    queueOnBusy: (agent) => {
+      queueCalls += 1
+      assert.equal(agent.session.id, 's1')
+      return true
+    },
+    queueNote: '已排队：稍后自动换窗。',
+  })
+  const out = await executeLongscroll(d, invocation())
+  assert.equal(busySeen, 1)
+  assert.equal(queueCalls, 1)
+  assert.equal(out.kind, 'success')
+  assert.equal(out.text, '⏳ 已排队：稍后自动换窗。')
+})
+
+test('registerLongscrollCommand runs a queued busy request once the agent becomes idle', async () => {
+  const logs = []
+  let resolveIdle
+  let compactCalls = 0
+  const agent = {
+    session: { id: 'queue-session' },
+    status: 'running',
+    whenIdle: () => new Promise((resolve) => { resolveIdle = resolve }),
+  }
+  const fakeEngine = {
+    compactNow: async () => {
+      compactCalls += 1
+      if (compactCalls === 1)
+        throw new ManualCompactionError('busy', 'busy')
+      return result
+    },
+  }
+  let command
+  const disposers = []
+  const ctx = {
+    effect: (fn) => {
+      const gen = fn()
+      for (let step = gen.next(); !step.done; step = gen.next()) {
+        if (typeof step.value === 'function')
+          disposers.push(step.value)
+      }
+      return () => {}
+    },
+    commands: {
+      register: (definition) => {
+        command = definition
+        return () => {}
+      },
+    },
+  }
+  registerLongscrollCommand(ctx, {
+    engine: fakeEngine,
+    logger: { info: (msg) => logs.push(String(msg)), warn: (msg) => logs.push(String(msg)), error: (msg) => logs.push(String(msg)) },
+    queueNote: '已排队：当前任务结束后自动换窗。',
+  })
+  assert.ok(command, 'command must be registered')
+  const out = await command.handler({
+    rawInput: '',
+    agent,
+    signal: new AbortController().signal,
+    commandId: 'queued-1',
+  })
+  assert.equal(out.kind, 'success')
+  assert.equal(out.text, '⏳ 已排队：当前任务结束后自动换窗。')
+  assert.equal(compactCalls, 1)
+  agent.status = 'idle'
+  resolveIdle()
+  // 让排队的异步任务跑完。
+  for (let i = 0; i < 20 && compactCalls < 2; i += 1)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(compactCalls, 2)
+  assert.ok(logs.some((line) => line.includes('queued /longscroll completed')))
+  for (const dispose of disposers) {
+    if (typeof dispose === 'function')
+      await dispose()
+  }
 })

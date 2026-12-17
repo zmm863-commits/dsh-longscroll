@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "长卷",
-    "description": "长卷 LongScroll · 零模型调用的上下文窗口自动管理：机械换窗、整窗无损归档、交接锚点、工作笔记 ctx_notes、逐字回查 ctx_history、预算分级提醒与输入框一键换窗按钮；内置 Settings 可视化设置界面（Settings → 长卷 LongScroll）"
+    "description": "长卷 LongScroll · 零模型调用的上下文窗口自动管理：机械换窗、整窗无损归档、交接锚点（可选笔记内联）、工作笔记 ctx_notes、逐字回查 ctx_history、预算分级提醒、截断后同轮续写（可选）、精确 provider/model 阈值，以及输入框一键换窗按钮；内置 Settings 可视化设置界面（Settings → 长卷 LongScroll）"
   }
 }

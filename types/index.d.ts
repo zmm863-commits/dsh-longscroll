@@ -23,14 +23,24 @@ export interface LongscrollConfig {
   notesDir?: string
   /** 按 provider 覆盖 thresholdRatio；默认 `{ "kiro-vision": 0.75 }`。 */
   providerThresholds?: Record<string, number>
+  /** 按精确 `provider/model` 覆盖 thresholdRatio（优先级高于 provider 与全局）；默认 {}。 */
+  routeThresholds?: Record<string, number>
+  /** 可选的绝对触发 token 上限（0=关闭，或 ≥256）；触发线取比例线、可用墙−缓冲与它的最小值。默认 0。 */
+  thresholdTokens?: number
   /** 零输出 max-tokens 截断自愈开关。默认 true。 */
   autoContinue?: boolean
+  /** max-tokens 且有可见输出时的同轮截断续写开关（需要 auto=true）。默认 false。 */
+  continueOnTruncation?: boolean
+  /** 单个 turn 内同轮截断续写次数上限，0..5（0=关闭）。默认 2。 */
+  maxTruncatedContinues?: number
   /** 同会话连续自愈上限，1..5。默认 2。 */
   maxConsecutiveRecoveries?: number
   /** 交给 base 引擎校验的留尾比例；未设置时自动取 min(0.16, 有效阈值/2)。 */
   retainRatio?: number
   /** 写前门禁：没有 ctx_notes 时拒绝 new_context，并把自动压力换窗推迟到可用墙。默认 false。 */
   requireNotes?: boolean
+  /** 换窗时把当前 ctx_notes 原文（受 maxNotesTokens 限制）附在交接锚点末尾。默认 false。 */
+  inlineNotes?: boolean
   /** 自动压力换窗保留当前整个 turn（过大时回退零留尾）。默认 true。 */
   keepCurrentTurn?: boolean
   /** 固定规则（始终写入锚点、脱敏）：最多 8 条，每条 ≤240 字。默认 []。 */

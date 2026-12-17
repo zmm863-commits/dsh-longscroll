@@ -64,3 +64,21 @@ test('NotesStore append starts at segment 1 when no file exists', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('NotesStore.readForHandoff returns empty for missing notes and a bounded verbatim text otherwise', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dls-notes-inline-'))
+  try {
+    const store = new NotesStore(root)
+    assert.equal(await store.readForHandoff('missing-session', 100), '')
+    const body = 'goal: inline notes handoff\nnext: verify staging'
+    await store.write('s-inline', body)
+    const full = await store.readForHandoff('s-inline', 1000)
+    assert.ok(full.startsWith('## notes 1 — '))
+    assert.ok(full.includes(body))
+    assert.ok(full.endsWith('next: verify staging'))
+    const tiny = await store.readForHandoff('s-inline', 8)
+    assert.ok(tiny.includes('[truncated: ctx_notes inline exceeded the 8-token output budget'))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

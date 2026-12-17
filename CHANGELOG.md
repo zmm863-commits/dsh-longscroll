@@ -1,5 +1,37 @@
 # 更新日志
 
+## 1.6.0 — 2026-12-17（社区改进落地）
+
+### 新增：截断后同轮续写（可选）
+
+- 新增 `continueOnTruncation`（默认 `false`）与 `maxTruncatedContinues`（默认 `2`，0–5）：回合以 `max-tokens` 结束且已经有可见正文或工具调用时，在 `agent/turn-stopping` 用 `agent.steer()` 注入一条 `plugin:dsh-longscroll` 续写提示，让模型在同一轮接着写完；原有「零输出 → 先零模型换窗再续跑」路径保持不变。
+- 守卫：尊重用户中止；已有 next-step steer 或 next-turn 排队消息、零输出回合、子代理/自动化会话（无真实用户消息）、`auto=false` 不接管；每个 turn 按 `maxTruncatedContinues` 限次，连续 2 次续写没有任何非 finish 流式 chunk 自动停手；下一 turn 重新计数。
+- 可观测：`engine-state.json` 的 `continuation.truncatedContinues` 与 `lastAction` 记录同轮续写；升版后核对的真实 staging 中，600-token 上限截断的 1200 字请求被同轮续写完成（`truncatedContinues: 1`）；第二轮正常结束后不再续写（按最新 attempt 的 finish reason 判定，而非被 loop 保持为 max-tokens 的 turn reason）。
+
+### 新增：笔记内联交接 `inlineNotes`
+
+- `inlineNotes`（默认 `false`）：换窗时把当前 `ctx_notes` 原文按 `maxNotesTokens` 限制附在机械锚点末尾（`ctx_notes (current working notes, included verbatim):`），模型不调用 `ctx_notes read` 也能直接看到完整笔记；默认仍只放指针。
+- 可用性探针、当前 turn 保留的成本估算与 `handoffCheckpointWorstCaseText` 在 `inlineNotes: true` 时把 `maxNotesTokens` 计入最坏模板；笔记读取失败/为空自动退回纯指针锚点。
+
+### 新增：精确路由阈值与绝对上限
+
+- 新增 `routeThresholds`（对象，键为精确 `provider/model`，值 0–1）：优先级 `routeThresholds["provider/model"]` > `providerThresholds[provider]` > `thresholdRatio`；引擎、提醒、`get_context_remaining` 与状态探针统一使用。
+- 新增 `thresholdTokens`（默认 `0`）：0 关闭，或 ≥256 的整数；触发线 = `min(ratio × window, 可用墙 − 缓冲, thresholdTokens)`；提醒与引擎带区同步。
+- 设置页新增对应输入项、客户端解析/格式化和宿主校验；`effectiveThresholds` 暴露路由覆盖；`retainRatio` 校验也覆盖路由阈值。
+
+### 新增：忙碌时 `/longscroll` 排队
+
+- 智能体正忙时 `/longscroll` 不再只报错：初回执立即显示「⏳ 已排队…」，同一会话只排一条；等 `agent.whenIdle()` 后执行一次零模型 `compactNow`，仍忙时短暂重试，插件卸载时取消。命令保持无参数语义，未排队成功时仍返回原错误回执。
+
+### 修复与文档
+
+- 更正 `maxToolOutputTokens` 的口径：实现一直是 `ctx_notes` / `ctx_history` 单次读取的估算 token 上限，README 配置表此前的「单次工具输出截断上限」描述已修正（中英文同步），设置页标签同步为「单次读取上限」。
+- Settings 页新增 `continueOnTruncation`、`inlineNotes` 两个开关与 `maxTruncatedContinues`、`thresholdTokens`、`routeThresholds` 输入；开关说明从五个扩为七个。
+- 子代理与 Agent Teams 覆盖实测：headless staging（测试用 `webServer` 占位与极低阈值）中，host 引擎评估了两个 `subagent` 会话并对其自动零模型换窗（窗口号推进到 #18）；子代理消息来源 `agent-message`/中继不属于真实用户消息，自动续跑/截断续写不会接管。另一次 headless staging 通过测试用 Team 模式开启插件真实启用 Agent Teams：Lead 用 `team_task_create` 建任务、用 `subagent` 派 `teammate-one`、任务板显示 `owner: teammate-one`；队友 Session 被 host 引擎自动换窗（账本 11 次 pressure 换窗），来源 `agent-message`。真实 headless profile 在没有 `webServer` 时会让插件停在注入等待（测试使用 staging-only 占位服务），README 已移除「无 webServer 仍可用」的错误承诺。
+- 真机补充（2026-12-17）：`inlineNotes` 在 headless staging 多轮会话中真机触发换窗，`compaction/summary` 含 `ctx_notes (current working notes, included verbatim):` 与笔记原句；`/longscroll` 在 staging Web 长任务运行中排队真机通过（页面与 `command/done` 收到「⏳ 已排队…」，空闲后自动执行手动换窗，`rollovers.jsonl` 为 `trigger:"manual"`），`compaction/start/end` 落账。
+- Settings 真机与截图：干净启动的 staging Web 1.6.0 经无头浏览器验证 7 个开关与新字段渲染、保存新字段（HTTP 200）、热重载后保持、恢复默认（HTTP 200）；`screenshots/settings.png` 已替换为 1.6.0 面板（浅色主题，1620×1400）。主实例 1.5.0→1.6.0 热更新实测出现 HMR 混合模块（共享 `lib/config.js` 未刷新、新键保存被旧校验拒绝；在禁用 preset 引擎后再次尝试仍在主进程内保留旧的共享模块），已回滚主实例至 1.5.0 并保持可用；1.6.0 需完整重启 DSH 后生效（README 兼容性说明已注明）。
+- 测试覆盖新增：`tests/truncation.test.mjs`、命令排队、路由/绝对阈值、inline notes、提醒优先级、设置/配置/类型声明；测试与 preflight 通过数见 README「测试」节。
+
 ## 1.5.0 — 2026-12-16（首个公开版本）
 
 ### 新增：Settings 可视化设置界面

@@ -397,12 +397,17 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
     fallbackBufferTokens: 2048,
     maxToolOutputTokens: 4096,
     autoContinue: false,
+    continueOnTruncation: true,
+    maxTruncatedContinues: 4,
     maxConsecutiveRecoveries: 3,
     requireNotes: true,
+    inlineNotes: true,
     keepCurrentTurn: false,
     pinnedConstraints: ['规则 A'],
     maxNotesTokens: 2500,
     providerThresholds: { 'kiro-vision': 0.7, azure: 0.8 },
+    routeThresholds: { 'deepseek/deepseek-chat': 0.65 },
+    thresholdTokens: 123456,
     notesDir: '/tmp/notes',
     retainRatio: 0.1,
   })
@@ -414,12 +419,17 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
     fallbackBufferTokens: '2048',
     maxToolOutputTokens: '4096',
     autoContinue: false,
+    continueOnTruncation: true,
+    maxTruncatedContinues: '4',
     maxConsecutiveRecoveries: '3',
     requireNotes: true,
+    inlineNotes: true,
     keepCurrentTurn: false,
     pinnedConstraints: ['规则 A'],
     maxNotesTokens: '2500',
     providerThresholds: 'kiro-vision: 0.7\nazure: 0.8',
+    routeThresholds: 'deepseek/deepseek-chat: 0.65',
+    thresholdTokens: '123456',
     notesDir: '/tmp/notes',
   })
   assert.equal(exports.formatProviderThresholds(null), '')
@@ -434,16 +444,30 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
   assert.equal(patch.maxConsecutiveRecoveries, 3)
   assert.deepEqual(plain(patch.pinnedConstraints), ['规则 A'])
   assert.deepEqual(plain(patch.providerThresholds), { 'kiro-vision': 0.7, azure: 0.8 })
+  assert.deepEqual(plain(patch.routeThresholds), { 'deepseek/deepseek-chat': 0.65 })
+  assert.equal(patch.thresholdTokens, 123456)
+  assert.equal(patch.continueOnTruncation, true)
+  assert.equal(patch.maxTruncatedContinues, 4)
+  assert.equal(patch.inlineNotes, true)
   assert.equal(patch.notesDir, null)
   assert.equal(patch.keepCurrentTurn, false)
   assert.equal(patch.requireNotes, true)
   assert.throws(() => exports.buildSettingsPatch({ ...draft, thresholdRatio: 'abc' }), /必须是数字/)
   assert.throws(() => exports.buildSettingsPatch({ ...draft, pinnedConstraints: Array.from({ length: 9 }, (_, i) => 'r' + i) }), /最多 8 条/)
   assert.throws(() => exports.buildSettingsPatch({ ...draft, pinnedConstraints: ['x'.repeat(241)] }), /最长 240 字/)
+  assert.throws(() => exports.buildSettingsPatch({ ...draft, routeThresholds: 'bad line' }), /routeThresholds 每行应为/)
+  assert.throws(() => exports.buildSettingsPatch({ ...draft, routeThresholds: 'noslash: 0.7' }), /routeThresholds 行无效/)
+  assert.deepEqual(plain(exports.parseRouteThresholds('')), {})
+  assert.deepEqual(plain(exports.parseRouteThresholds('deepseek/deepseek-chat: 0.7\nopenai/gpt-5=0.65')), { 'deepseek/deepseek-chat': 0.7, 'openai/gpt-5': 0.65 })
+  assert.equal(exports.formatRouteThresholds({ 'deepseek/deepseek-chat': 0.7 }), 'deepseek/deepseek-chat: 0.7')
   const defaults = exports.settingsDraftFromConfig({})
   assert.equal(defaults.enabled, true)
   assert.equal(defaults.thresholdRatio, '0.75')
   assert.equal(defaults.providerThresholds, '')
+  assert.equal(defaults.routeThresholds, '')
+  assert.equal(defaults.thresholdTokens, '0')
+  assert.equal(defaults.continueOnTruncation, false)
+  assert.equal(defaults.inlineNotes, false)
   assert.equal(defaults.notesDir, '')
 })
 

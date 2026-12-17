@@ -138,6 +138,30 @@ test('handoffCheckpointWorstCaseText is the longest representable template', () 
   assert.ok(worst.includes('Last assistant reply: ' + '汉'.repeat(HANDOFF_EXCERPT_MAX)))
 })
 
+test('inlineNotes appends the working notes only when notes are assured and text is present', () => {
+  const notes = '## notes 2 — 2026-12-17T00:00:00.000Z latest\ngoal: ship 1.6.0\nnext: verify staging'
+  const withNotes = buildHandoffCheckpoint(0, true, { task: 'T' }, undefined, notes)
+  assert.ok(withNotes.includes('ctx_notes (current working notes, included verbatim):'))
+  assert.ok(withNotes.includes('goal: ship 1.6.0'))
+  assert.ok(withNotes.indexOf('ctx_notes (current working notes') > withNotes.indexOf('Continue the user\'s task'))
+  const missing = buildHandoffCheckpoint(0, false, { task: 'T' }, undefined, notes)
+  assert.ok(!missing.includes('included verbatim'))
+  const empty = buildHandoffCheckpoint(0, true, { task: 'T' }, undefined, '   ')
+  assert.ok(!empty.includes('included verbatim'))
+})
+
+test('handoffCheckpointWorstCaseText accounts for inline notes tokens when enabled', () => {
+  const plain = handoffCheckpointWorstCaseText()
+  const withCap = handoffCheckpointWorstCaseText({ inlineNotes: true, maxNotesTokens: 500 })
+  const withoutInline = handoffCheckpointWorstCaseText({ inlineNotes: false, maxNotesTokens: 500 })
+  assert.equal(withoutInline, plain)
+  assert.ok(withCap.length - plain.length >= 2000, '500-token cap must add 2000 chars of CJK filler')
+  assert.ok(withCap.includes('ctx_notes (current working notes, included verbatim):'))
+  // 默认为 4000 token 的更坏情形比 500 token 的估计明显更大。
+  const withDefaultCap = handoffCheckpointWorstCaseText({ inlineNotes: true })
+  assert.ok(withDefaultCap.length > withCap.length + 10000)
+})
+
 function makeEngine(rolloverCfgOverrides = {}) {
   const logs = []
   const logger = { info: (msg) => logs.push(['info', msg]), warn: (msg) => logs.push(['warn', msg]), error: (msg) => logs.push(['error', msg]), debug() {} }
@@ -177,6 +201,45 @@ test('RolloverCompactionEngine.summarize emits a zero-model handoff anchor', asy
   assert.ok(text.includes('Handoff notes are STALE'))
   assert.ok(text.includes('Mechanical activity after the last note: read@'))
   assert.equal(logs.length, 0)
+})
+
+test('RolloverCompactionEngine.summarize inlines ctx_notes only when inlineNotes is enabled', async () => {
+  const events = [
+    summaryEvent(1, base),
+    userEvent(2, 'work after note', base + 1000),
+  ]
+  const session = { id: 's-inline', snapshotEvents: () => events }
+  const notes = '## notes 1 — 2026-12-15T10:00:01.000Z handoff\ngoal: finish 1.6\nnext: run tests'
+  let readCalls = 0
+  const inline = makeEngine({
+    inlineNotes: true,
+    readNotes: async (sessionId) => { readCalls += 1; assert.equal(sessionId, 's-inline'); return notes },
+    lastNoteWrittenAt: async () => base + 1000,
+  })
+  const out = await inline.engine.summarize({}, { session })
+  assert.equal(readCalls, 1)
+  assert.ok(out.summary[0].text.includes('ctx_notes (current working notes, included verbatim):'))
+  assert.ok(out.summary[0].text.includes('goal: finish 1.6'))
+
+  let pointerReadCalls = 0
+  const pointer = makeEngine({
+    inlineNotes: false,
+    readNotes: async () => { pointerReadCalls += 1; return notes },
+    lastNoteWrittenAt: async () => base + 1000,
+  })
+  const out2 = await pointer.engine.summarize({}, { session })
+  assert.equal(pointerReadCalls, 0)
+  assert.ok(!out2.summary[0].text.includes('included verbatim'))
+
+  // 读取探针失败时退回纯指针锚点，不弄坏换窗事务。
+  const failing = makeEngine({
+    inlineNotes: true,
+    readNotes: async () => { throw new Error('notes disk unavailable') },
+    lastNoteWrittenAt: async () => base + 1000,
+  })
+  const out3 = await failing.engine.summarize({}, { session })
+  assert.ok(!out3.summary[0].text.includes('included verbatim'))
+  assert.ok(out3.summary[0].text.includes('live in ctx_notes'))
 })
 
 test('RolloverCompactionEngine.summarize carries recent user constraints through redaction', async () => {

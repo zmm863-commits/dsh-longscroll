@@ -84,6 +84,7 @@ function makeEngine(ctx, overrides = {}) {
     onSkip: (info) => calls.skip.push(info),
     onForeignCompaction: (info) => calls.foreign.push(info),
     ...(overrides.thresholdFor ? { thresholdFor: overrides.thresholdFor } : {}),
+    ...(overrides.thresholdTokens !== undefined ? { thresholdTokens: overrides.thresholdTokens } : {}),
     requireNotes: overrides.requireNotes ?? false,
     keepCurrentTurn: overrides.keepCurrentTurn ?? true,
     pinnedConstraints: overrides.pinnedConstraints ?? [],
@@ -152,6 +153,48 @@ test('per-provider threshold overrides the default band', async () => {
     const other = makeEngine(makeFakeCtx(80_000), { thresholdFor: (provider) => (provider === 'kiro-vision' ? 0.75 : 0.85) })
     assert.equal(await other.engine.compactIfNeeded(makeAgent(), 'pressure', undefined), null)
     assert.equal(patch.calls.length, 0)
+  } finally {
+    patch.restore()
+  }
+})
+
+test('thresholdFor receives the routed model and can select an exact provider/model band', async () => {
+  const seen = []
+  const ctx = makeFakeCtx(80_000)
+  const patch = patchCompactIfNeeded(async () => ({ shadowedSeqs: [0, 1] }))
+  try {
+    const { engine, calls } = makeEngine(ctx, {
+      thresholdFor: (provider, model) => {
+        seen.push([provider, model])
+        return provider === 'test-provider' && model === 'test-model' ? 0.75 : 0.85
+      },
+    })
+    await engine.compactIfNeeded(makeAgent(), 'pressure', undefined)
+    assert.equal(patch.calls.length, 1)
+    assert.deepEqual(seen.at(-1), ['test-provider', 'test-model'])
+    assert.ok(calls.evaluate.length > 0)
+    assert.equal(calls.evaluate.at(-1).model, 'test-model')
+  } finally {
+    patch.restore()
+  }
+})
+
+test('thresholdTokens caps the trigger line below the ratio line', async () => {
+  const ctx = makeFakeCtx(30_000)
+  const patch = patchCompactIfNeeded(async () => ({ shadowedSeqs: [0, 1] }))
+  try {
+    const withoutCap = makeEngine(ctx, { thresholdRatio: 0.85, fallbackBufferTokens: 1000, minAddedTokens: 0 })
+    assert.equal(await withoutCap.engine.compactIfNeeded(makeAgent(), 'pressure', undefined), null)
+    assert.equal(patch.calls.length, 0)
+    const capped = makeEngine(makeFakeCtx(30_000), {
+      thresholdRatio: 0.85,
+      fallbackBufferTokens: 1000,
+      minAddedTokens: 0,
+      thresholdTokens: 25_000,
+    })
+    assert.ok(await capped.engine.compactIfNeeded(makeAgent(), 'pressure', undefined) !== null)
+    assert.equal(patch.calls.length, 1)
+    assert.equal(capped.calls.evaluate.at(-1).thresholdTokens, 25_000)
   } finally {
     patch.restore()
   }

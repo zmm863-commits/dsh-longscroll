@@ -105,6 +105,24 @@ test('attachReminder tolerates a generation probe failure without losing the bri
   assert.ok(out.system.includes('LOW CONTEXT'))
 })
 
+test('attachReminder passes provider/model to thresholdFor and honors thresholdTokens caps', async () => {
+  const seen = []
+  const budget = { totalTokens: 60_000, contextWindow: 100_000, remaining: 40_000, usableWindow: 100_000, provider: 'p', model: 'm' }
+  const { run, observations } = setup({
+    thresholdRatio: 0.9,
+    thresholdFor: (provider, model) => {
+      seen.push([provider, model])
+      return 0.9
+    },
+    thresholdTokens: 50_000,
+    getBudget: async () => budget,
+  })
+  const out = await run()
+  assert.deepEqual(seen.at(-1), ['p', 'm'])
+  assert.ok(out.system.includes('LOW CONTEXT'))
+  assert.equal(observations.filter((o) => o.kind === 'grace').length, 1)
+})
+
 test('reminder nudges spell out concrete handoff content and current budget numbers', () => {
   assert.ok(BRIEFING.includes('mechanical recap'))
   assert.ok(HANDOFF_CONTENT_ITEMS.length >= 6)

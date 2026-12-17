@@ -78,12 +78,17 @@ export interface LongscrollSettingsDraft {
   fallbackBufferTokens: string
   maxToolOutputTokens: string
   autoContinue: boolean
+  continueOnTruncation: boolean
+  maxTruncatedContinues: string
   maxConsecutiveRecoveries: string
   requireNotes: boolean
+  inlineNotes: boolean
   keepCurrentTurn: boolean
   pinnedConstraints: string[]
   maxNotesTokens: string
   providerThresholds: string
+  routeThresholds: string
+  thresholdTokens: string
   notesDir: string
 }
 
@@ -106,6 +111,12 @@ export declare function formatProviderThresholds(providers: Record<string, numbe
 
 /** 每行 `provider: 比例` 文本 → providerThresholds 对象（非法行抛错）。 */
 export declare function parseProviderThresholds(text: string): Record<string, number>
+
+/** routeThresholds 对象 → 每行 `provider/model: 比例` 文本。 */
+export declare function formatRouteThresholds(routes: Record<string, number> | null | undefined): string
+
+/** 每行 `provider/model: 比例` 文本 → routeThresholds 对象（非法行抛错）。 */
+export declare function parseRouteThresholds(text: string): Record<string, number>
 
 /** 表单草稿 → 提交给宿主的 patch（本地先做类型/上限检查）。 */
 export declare function buildSettingsPatch(draft: LongscrollSettingsDraft): Record<string, unknown>

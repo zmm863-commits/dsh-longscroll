@@ -132,9 +132,9 @@ function settingsRoute(host) {
 test('settings pure helpers: defaults, public view and patch shape', () => {
   const defaults = settingsDefaults()
   assert.deepEqual(Object.keys(defaults).sort(), [
-    'auto', 'autoContinue', 'enabled', 'fallbackBufferTokens', 'keepCurrentTurn', 'maxConsecutiveRecoveries',
-    'maxNotesTokens', 'maxToolOutputTokens', 'minAddedTokens', 'pinnedConstraints', 'providerThresholds',
-    'requireNotes', 'thresholdRatio',
+    'auto', 'autoContinue', 'continueOnTruncation', 'enabled', 'fallbackBufferTokens', 'inlineNotes', 'keepCurrentTurn',
+    'maxConsecutiveRecoveries', 'maxNotesTokens', 'maxToolOutputTokens', 'maxTruncatedContinues', 'minAddedTokens',
+    'pinnedConstraints', 'providerThresholds', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens',
   ])
   assert.equal(defaults.thresholdRatio, DEFAULT_THRESHOLD_RATIO)
   assert.equal(defaults.minAddedTokens, DEFAULT_MIN_ADDED_TOKENS)
@@ -144,7 +144,7 @@ test('settings pure helpers: defaults, public view and patch shape', () => {
   defaults.pinnedConstraints.push('mutated')
   assert.deepEqual(settingsDefaults().providerThresholds, { 'kiro-vision': 0.75 })
   assert.deepEqual(settingsDefaults().pinnedConstraints, [])
-  assert.deepEqual([...SETTINGS_EDITABLE_KEYS].sort(), ['auto', 'autoContinue', 'enabled', 'fallbackBufferTokens', 'keepCurrentTurn', 'maxConsecutiveRecoveries', 'maxNotesTokens', 'maxToolOutputTokens', 'minAddedTokens', 'notesDir', 'pinnedConstraints', 'providerThresholds', 'requireNotes', 'thresholdRatio'])
+  assert.deepEqual([...SETTINGS_EDITABLE_KEYS].sort(), ['auto', 'autoContinue', 'continueOnTruncation', 'enabled', 'fallbackBufferTokens', 'inlineNotes', 'keepCurrentTurn', 'maxConsecutiveRecoveries', 'maxNotesTokens', 'maxToolOutputTokens', 'maxTruncatedContinues', 'minAddedTokens', 'notesDir', 'pinnedConstraints', 'providerThresholds', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens'])
 
   const view = publicSettingsConfig({
     enabled: true,
@@ -154,18 +154,28 @@ test('settings pure helpers: defaults, public view and patch shape', () => {
     fallbackBufferTokens: 6,
     maxToolOutputTokens: 7,
     autoContinue: false,
+    continueOnTruncation: true,
+    maxTruncatedContinues: 4,
     maxConsecutiveRecoveries: 3,
     requireNotes: true,
+    inlineNotes: true,
     keepCurrentTurn: false,
     pinnedConstraints: ['A'],
     maxNotesTokens: 1234,
     providerThresholds: { x: 0.6 },
+    routeThresholds: { 'p/x': 0.55 },
+    thresholdTokens: 0,
     notesDir: '/ignored',
     retainRatio: 0.1,
   }, '/effective/notes')
   assert.equal(view.notesDir, '/effective/notes')
   assert.deepEqual(view.pinnedConstraints, ['A'])
   assert.deepEqual(view.providerThresholds, { x: 0.6 })
+  assert.deepEqual(view.routeThresholds, { 'p/x': 0.55 })
+  assert.equal(view.thresholdTokens, 0)
+  assert.equal(view.continueOnTruncation, true)
+  assert.equal(view.maxTruncatedContinues, 4)
+  assert.equal(view.inlineNotes, true)
   assert.equal('retainRatio' in view, false)
 
   assert.throws(() => validateSettingsPatchShape(null), /必须是对象/)
@@ -239,12 +249,17 @@ test('POST saves a validated patch through configEditor.edit and preserves inher
     fallbackBufferTokens: 4096,
     maxToolOutputTokens: 4096,
     autoContinue: false,
+    continueOnTruncation: true,
+    maxTruncatedContinues: 4,
     maxConsecutiveRecoveries: 3,
     requireNotes: true,
+    inlineNotes: true,
     keepCurrentTurn: false,
     pinnedConstraints: ['  不要改配置文件  ', ''],
     maxNotesTokens: 5000,
     providerThresholds: { 'kiro-vision': 0.7, azure: 0.8 },
+    routeThresholds: { 'deepseek/deepseek-chat': 0.65 },
+    thresholdTokens: 0,
     notesDir: '/tmp/custom-notes',
   }
   const response = await callSettings(route, { method: 'POST', body: { patch } })
@@ -258,6 +273,10 @@ test('POST saves a validated patch through configEditor.edit and preserves inher
   assert.equal(editor.state.next.keepCurrentTurn, false)
   assert.equal(editor.state.next.maxNotesTokens, 5000)
   assert.deepEqual(editor.state.next.providerThresholds, { 'kiro-vision': 0.7, azure: 0.8 })
+  assert.deepEqual(editor.state.next.routeThresholds, { 'deepseek/deepseek-chat': 0.65 })
+  assert.equal(editor.state.next.continueOnTruncation, true)
+  assert.equal(editor.state.next.maxTruncatedContinues, 4)
+  assert.equal(editor.state.next.inlineNotes, true)
   assert.equal(editor.state.next.notesDir, '/tmp/custom-notes')
   assert.equal(editor.state.next.thresholdRatio, 0.71)
 
