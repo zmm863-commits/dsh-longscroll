@@ -59,3 +59,51 @@ test('windowAvailability compares priced surface mass against the framed checkpo
   // Too little surface after the head is empty.
   assert.deepEqual(windowAvailability(events.slice(0, 2), priced.slice(0, 2), 1), { windowNo: 1, archivable: false })
 })
+
+test('state route attaches HUD when getHud succeeds and silently omits it on failure', async () => {
+  const { registerStateRoute } = await import('../lib/state.js')
+  const events = [
+    { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: 'hello' }] } },
+    { seq: 2, type: 'user/message', data: { content: [{ type: 'text', text: 'world' }] } },
+  ]
+  const agent = { session: { id: 's-hud', snapshotEvents: () => events } }
+  const makeCtx = (routes) => ({
+    webServer: { register: (route) => { routes.push(route); return () => {} } },
+    agents: { get: (id) => (id === 's-hud' ? agent : undefined) },
+    tokenMeter: { measure: () => ({ totalTokens: 1000, nodes: [] }), estimateMessage: () => 10 },
+    effect: (fn) => { fn(); return () => {} },
+    logger: { info() {}, warn() {} },
+  })
+  const call = async (route) => {
+    let status = 0
+    let raw = ''
+    await route.handler({ method: 'GET', url: '/dsh-longscroll/state?sessionId=s-hud' }, {
+      writeHead(code) { status = code },
+      end(body) { raw = body },
+    })
+    return { status, body: JSON.parse(raw) }
+  }
+  const routes = []
+  registerStateRoute(makeCtx(routes), {
+    engineMounted: true, logger: { info() {}, warn() {} },
+    getHud: async () => ({ version: '1.7.0', band: 'quiet', percentUsed: 12 }),
+  })
+  const withHud = await call(routes[0])
+  assert.equal(withHud.status, 200)
+  assert.equal(withHud.body.ok, true)
+  assert.equal(withHud.body.engineMounted, true)
+  assert.equal(withHud.body.hud.version, '1.7.0')
+  assert.equal(withHud.body.hud.band, 'quiet')
+  assert.equal(typeof withHud.body.archivable, 'boolean')
+
+  const routes2 = []
+  registerStateRoute(makeCtx(routes2), {
+    engineMounted: true, logger: { info() {}, warn() {} },
+    getHud: async () => { throw new Error('budget down') },
+  })
+  const withoutHud = await call(routes2[0])
+  assert.equal(withoutHud.status, 200)
+  assert.equal(withoutHud.body.ok, true)
+  assert.equal('hud' in withoutHud.body, false)
+  assert.equal(typeof withoutHud.body.archivable, 'boolean')
+})

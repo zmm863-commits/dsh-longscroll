@@ -83,6 +83,7 @@ try {
   const requiredFiles = [
     'lib/index.js',
     'lib/engine.js',
+    'lib/engine-isolated/engine.js',
     'lib/client.js',
     'cordis.patch.yml',
     'presets/longscroll.patch.yml',
@@ -100,6 +101,7 @@ try {
     'types/engine.d.ts',
     'types/client.d.ts',
     'scripts/sync-presets.mjs',
+    'scripts/sync-engine-isolated.mjs',
     'scripts/preflight.mjs',
   ]
   for (const file of requiredFiles) if (!exists(file)) missing.push(file)
@@ -320,6 +322,14 @@ try {
   else pass('presets', 'preset 生成物与当前 DSH 一致', output.split('\n')[0])
 }
 
+// ── 8b. preset 引擎隔离副本同步（HMR 修复的生成物）──────────────────────────
+{
+  const result = spawnSync(process.execPath, ['scripts/sync-engine-isolated.mjs', '--check'], { cwd: ROOT, encoding: 'utf8', env: makeCheckEnv(), timeout: 30000 })
+  const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
+  if (result.status !== 0) fail('engine-isolation', 'preset 引擎隔离副本与 lib 源文件一致', output.slice(0, 500))
+  else pass('engine-isolation', 'preset 引擎隔离副本与 lib 源文件一致', output.split('\n')[0])
+}
+
 // ── 9. 全量单测 ─────────────────────────────────────────────────────────────
 if (SKIP_TESTS) {
   warn('tests', '全量单测', '已按 --skip-tests 跳过')
@@ -375,6 +385,7 @@ if (SKIP_PACK) {
         'package.json',
         'lib/index.js',
         'lib/engine.js',
+        'lib/engine-isolated/engine.js',
         'lib/client.js',
         'cordis.patch.yml',
         'presets/longscroll.patch.yml',
@@ -391,6 +402,7 @@ if (SKIP_PACK) {
         'locale/zh.json',
         'locale/en.json',
         'scripts/sync-presets.mjs',
+        'scripts/sync-engine-isolated.mjs',
         'scripts/preflight.mjs',
         'screenshots/button.png',
       ]

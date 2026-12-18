@@ -6,15 +6,78 @@
  * fetchWindowState）同时挂在模块导出上，供 node:test 直接覆盖。
  */
 
+/** 上下文 HUD 视图（宿主 GET /dsh-longscroll/state 的 `hud` 字段）。 */
+export interface LongscrollHudView {
+  version: string
+  provider: string | null
+  model: string | null
+  usedTokens: number
+  contextWindow: number
+  remainingTokens: number
+  thresholdTokens: number
+  forceAt: number
+  thresholdRatio: number | null
+  percentUsed: number | null
+  toThreshold: number
+  toForced: number
+  band: 'quiet' | 'grace' | 'forced' | 'unknown'
+  auto: boolean
+  requireNotes: boolean
+  inlineNotes: boolean
+  engineMounted: boolean
+  slotHolder: string | null
+  windowNo: number | null
+  archivable: boolean
+  notes: { state: 'fresh' | 'stale' | 'absent' | 'unknown'; present: boolean; stale: boolean; eventsAfter: number; lastWrittenAt: string | null }
+  rollover: { count: number; lastAt: string | null; lastTrigger: string | null }
+  lastSkip: { reason: string; at: string | null } | null
+  lastRefusal: { reason: string; at: string | null } | null
+  pruning?: LongscrollPruningView
+  [key: string]: unknown
+}
+
+/** 窗口内工具结果减重的 HUD 读数。 */
+export interface LongscrollPruningView {
+  enabled: boolean
+  passes: number
+  resultsPruned: number
+  tokensSavedEstimate: number
+  charsRemoved: number
+  lastAt: string | null
+  lastMode: string | null
+}
+
 /** 按钮可用性状态路由的 JSON 返回体。 */
 export interface LongscrollWindowState {
   ok?: boolean
   engineMounted?: boolean
+  disabled?: boolean
   slotHolder?: string | null
   windowNo?: number | null
   archivable?: boolean
+  hud?: LongscrollHudView | null
   reason?: string
   [key: string]: unknown
+}
+
+/** HUD 胶囊摘要（隐藏时 hudSummary 返回 null）。 */
+export interface LongscrollHudSummary {
+  percent: number | null
+  label: string
+  band: string
+  bandLabel: string
+  noteState: string
+  noteMark: string
+  windowNo: number | null
+  windowLabel: string
+  title: string
+  noteLabel: string
+}
+
+/** HUD 浮层里的一行详情。 */
+export interface LongscrollHudRow {
+  label: string
+  value: string
 }
 
 /** 宿主输入机的动作面（点击流只调用这两个方法）。 */
@@ -60,6 +123,21 @@ export declare function readDraft(props: Pick<LongscrollCompactButtonProps, 'use
 /** 拉取按钮可用性状态；任何失败都返回 null（调用方 fail-open）。 */
 export declare function fetchWindowState(sessionId: string, signal?: AbortSignal): Promise<LongscrollWindowState | null>
 
+/** HUD 轮询间隔（毫秒）。 */
+export declare const HUD_POLL_MS: number
+
+/** 取出可见的 HUD 视图；停用/未挂载/旧宿主/失败返回 null。 */
+export declare function hudView(state: LongscrollWindowState | null | undefined): LongscrollHudView | null
+
+/** HUD 胶囊摘要；应隐藏时返回 null。 */
+export declare function hudSummary(state: LongscrollWindowState | null | undefined): LongscrollHudSummary | null
+
+/** HUD 浮层详情行；无视图时返回空数组。 */
+export declare function hudDetails(state: LongscrollWindowState | null | undefined): LongscrollHudRow[]
+
+/** 窗口内工具结果减重的 HUD 文案。 */
+export declare function hudPruningLabel(pruning: LongscrollPruningView | null | undefined): string
+
 /** 固定文案。 */
 export declare const COPY: { aria: string; title: string }
 
@@ -68,6 +146,17 @@ export declare const COMMAND: string
 
 /** 设置界面路由（与按钮状态路由同源）。 */
 export declare const SETTINGS_ROUTE: '/dsh-longscroll/settings'
+
+/** 设置项的折叠说明：标题、做什么、关掉后的影响或调整建议。 */
+export interface LongscrollSettingHelp {
+  label: string
+  what: string
+  impact?: string
+  tip?: string
+}
+
+/** 设置页全部设置项的通俗说明，点标题旁的「?」才展开。 */
+export declare const SETTINGS_HELP: Readonly<Record<string, LongscrollSettingHelp>>
 
 /** 设置表单草稿：布尔/文本字段（数字也以字符串保存，便于受控输入）。 */
 export interface LongscrollSettingsDraft {
@@ -90,6 +179,9 @@ export interface LongscrollSettingsDraft {
   routeThresholds: string
   thresholdTokens: string
   notesDir: string
+  pruneToolResults: boolean
+  pruneToolResultMinChars: string
+  pruneToolResultKeepRecent: string
 }
 
 /** 宿主 `GET /dsh-longscroll/settings` 返回体。 */
@@ -120,6 +212,9 @@ export declare function parseRouteThresholds(text: string): Record<string, numbe
 
 /** 表单草稿 → 提交给宿主的 patch（本地先做类型/上限检查）。 */
 export declare function buildSettingsPatch(draft: LongscrollSettingsDraft): Record<string, unknown>
+
+/** 比例数字 → 直观的百分比（同时保留原始小数，如 `75%（0.75）`）。 */
+export declare function formatRatioPercent(value: unknown): string
 
 /** 读取设置：成功 `{ data }`，失败 `{ error }`，中止 `{ aborted: true }`。 */
 export declare function fetchSettingsState(signal?: AbortSignal): Promise<{ data?: LongscrollSettingsView; error?: string; aborted?: boolean }>

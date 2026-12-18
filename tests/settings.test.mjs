@@ -134,7 +134,7 @@ test('settings pure helpers: defaults, public view and patch shape', () => {
   assert.deepEqual(Object.keys(defaults).sort(), [
     'auto', 'autoContinue', 'continueOnTruncation', 'enabled', 'fallbackBufferTokens', 'inlineNotes', 'keepCurrentTurn',
     'maxConsecutiveRecoveries', 'maxNotesTokens', 'maxToolOutputTokens', 'maxTruncatedContinues', 'minAddedTokens',
-    'pinnedConstraints', 'providerThresholds', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens',
+    'pinnedConstraints', 'providerThresholds', 'pruneToolResultKeepRecent', 'pruneToolResultMinChars', 'pruneToolResults', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens',
   ])
   assert.equal(defaults.thresholdRatio, DEFAULT_THRESHOLD_RATIO)
   assert.equal(defaults.minAddedTokens, DEFAULT_MIN_ADDED_TOKENS)
@@ -144,7 +144,7 @@ test('settings pure helpers: defaults, public view and patch shape', () => {
   defaults.pinnedConstraints.push('mutated')
   assert.deepEqual(settingsDefaults().providerThresholds, { 'kiro-vision': 0.75 })
   assert.deepEqual(settingsDefaults().pinnedConstraints, [])
-  assert.deepEqual([...SETTINGS_EDITABLE_KEYS].sort(), ['auto', 'autoContinue', 'continueOnTruncation', 'enabled', 'fallbackBufferTokens', 'inlineNotes', 'keepCurrentTurn', 'maxConsecutiveRecoveries', 'maxNotesTokens', 'maxToolOutputTokens', 'maxTruncatedContinues', 'minAddedTokens', 'notesDir', 'pinnedConstraints', 'providerThresholds', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens'])
+  assert.deepEqual([...SETTINGS_EDITABLE_KEYS].sort(), ['auto', 'autoContinue', 'continueOnTruncation', 'enabled', 'fallbackBufferTokens', 'inlineNotes', 'keepCurrentTurn', 'maxConsecutiveRecoveries', 'maxNotesTokens', 'maxToolOutputTokens', 'maxTruncatedContinues', 'minAddedTokens', 'notesDir', 'pinnedConstraints', 'providerThresholds', 'pruneToolResultKeepRecent', 'pruneToolResultMinChars', 'pruneToolResults', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens'])
 
   const view = publicSettingsConfig({
     enabled: true,
@@ -166,6 +166,9 @@ test('settings pure helpers: defaults, public view and patch shape', () => {
     routeThresholds: { 'p/x': 0.55 },
     thresholdTokens: 0,
     notesDir: '/ignored',
+    pruneToolResults: true,
+    pruneToolResultMinChars: 2048,
+    pruneToolResultKeepRecent: 4,
     retainRatio: 0.1,
   }, '/effective/notes')
   assert.equal(view.notesDir, '/effective/notes')
@@ -176,6 +179,9 @@ test('settings pure helpers: defaults, public view and patch shape', () => {
   assert.equal(view.continueOnTruncation, true)
   assert.equal(view.maxTruncatedContinues, 4)
   assert.equal(view.inlineNotes, true)
+  assert.equal(view.pruneToolResults, true)
+  assert.equal(view.pruneToolResultMinChars, 2048)
+  assert.equal(view.pruneToolResultKeepRecent, 4)
   assert.equal('retainRatio' in view, false)
 
   assert.throws(() => validateSettingsPatchShape(null), /必须是对象/)

@@ -1,6 +1,8 @@
 {
   "screenshots": [
     "screenshots/button.png",
-    "screenshots/settings.png"
+    "screenshots/settings.png",
+    "screenshots/hud-popover.png",
+    "screenshots/prune-settings.png"
   ]
 }

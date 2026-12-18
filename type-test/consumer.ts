@@ -6,14 +6,17 @@ import {
   COMMAND,
   COPY,
   SETTINGS_ROUTE,
+  SETTINGS_HELP,
   buildSettingsPatch,
   buttonTitle,
   fetchWindowState,
+  formatRatioPercent,
   isInert,
   readDraft,
   runRollover,
   settingsDraftFromConfig,
 } from 'dsh-longscroll/client'
+import type { LongscrollSettingHelp } from 'dsh-longscroll/client'
 
 const config: LongscrollConfig = {
   enabled: true,
@@ -57,4 +60,6 @@ const pending: Promise<{ ok?: boolean } | null> = fetchWindowState('session-1')
 const settingsRoute: string = SETTINGS_ROUTE
 const settingsDraft = settingsDraftFromConfig({ thresholdRatio: 0.75, keepCurrentTurn: true })
 const settingsPatch: Record<string, unknown> = buildSettingsPatch(settingsDraft)
-void [name, inject, engineName, engineInject, title, titleFromUnknown, inert, draft, command, copy, pending, bad, settingsRoute, settingsPatch]
+const ratioLabel: string = formatRatioPercent(0.75)
+const helpEntry: LongscrollSettingHelp | undefined = SETTINGS_HELP.enabled
+void [name, inject, engineName, engineInject, title, titleFromUnknown, inert, draft, command, copy, pending, bad, settingsRoute, settingsPatch, ratioLabel, helpEntry]

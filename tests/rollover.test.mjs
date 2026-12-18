@@ -374,3 +374,29 @@ test('currentTurnKeepIndex locates the first surface node of the open turn and r
   assert.equal(currentTurnKeepIndex(events, null), null)
   assert.equal(currentTurnKeepIndex(events, []), null)
 })
+
+test('summarize emits the Handoff 2.0 four-section ledger, readiness, dead ends and next step with redaction', async () => {
+  const events = [
+    { seq: 1, type: 'tool/result', time: base + 1000, data: { message: { isError: true, content: [{ type: 'text', text: 'Error: first failure at 13800138000' }] } } },
+    { seq: 2, type: 'tool/call', time: base + 2000, data: { name: 'bash', arguments: JSON.stringify({ command: 'npm test', file_path: '/repo/src/a.js' }) } },
+    { seq: 3, type: 'tool/result', time: base + 3000, data: { message: { isError: true, content: [{ type: 'text', text: 'Error: latest failure token=secret' }] } } },
+    userEvent(4, '请修好并跑测试', base + 4000),
+    { seq: 5, type: 'assistant/message', time: base + 5000, data: { message: { role: 'assistant', content: [{ type: 'text', text: '根因已定位，已修改两个文件；下一步：跑全量测试并验证 HMR。' }] } } },
+  ]
+  const { engine, logs } = makeEngine({ hasNotes: async () => false })
+  const text = (await engine.summarize({}, { session: { id: 's-handoff2', snapshotEvents: () => events } })).summary[0].text
+  assert.ok(text.includes('Ledger — Goal & constraints:'))
+  assert.ok(text.includes('Ledger — Attempts & dead ends:'))
+  assert.ok(text.includes('Ledger — State & files:'))
+  assert.ok(text.includes('Ledger — Next step & open questions:'))
+  assert.ok(text.includes('Next step (mechanical, from last reply — verify): 下一步：跑全量测试并验证 HMR'))
+  assert.ok(text.includes('Recent failed tool results (mechanical, verify in ctx_history): Error: first failure at 【已脱敏:手机号】'))
+  assert.ok(text.includes('Handoff readiness: PARTIAL'))
+  assert.ok(text.includes('notes=absent'))
+  assert.ok(text.includes('failures=2'))
+  assert.ok(!text.includes('13800138000'))
+  assert.ok(logs.some(([, msg]) => msg.includes('handoff anchors sanitized')))
+  // 新窗口可一眼判断缺笔记；旧有行与顺序保持兼容。
+  assert.ok(text.indexOf('Handoff readiness:') < text.indexOf('Latest user request:'))
+  assert.ok(text.indexOf('Handoff readiness:') < text.indexOf('Ledger — Goal & constraints:'))
+})

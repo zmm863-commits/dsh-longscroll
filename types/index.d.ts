@@ -47,6 +47,12 @@ export interface LongscrollConfig {
   pinnedConstraints?: string[]
   /** ctx_notes / new_context(notes) 写入上限（估算 token，整数 ≥100）。默认 4000。 */
   maxNotesTokens?: number
+  /** 窗口内工具结果减重开关（需 auto=true 且长卷引擎接管压缩）。默认 false。 */
+  pruneToolResults?: boolean
+  /** 单个工具结果达到多少字符才进入减重候选（整数 ≥512）。默认 12000。 */
+  pruneToolResultMinChars?: number
+  /** 始终保留最近多少个工具结果不动（0..20）。默认 3。 */
+  pruneToolResultKeepRecent?: number
 }
 
 /** 日志面最小结构（DSH 传入的 ctx.logger 满足）。 */

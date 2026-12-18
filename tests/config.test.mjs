@@ -20,6 +20,9 @@ test('resolveConfig fills every default', () => {
   assert.deepEqual(cfg.routeThresholds, {})
   assert.equal(cfg.thresholdTokens, 0)
   assert.equal(cfg.notesDir, undefined)
+  assert.equal(cfg.pruneToolResults, false)
+  assert.equal(cfg.pruneToolResultMinChars, 12000)
+  assert.equal(cfg.pruneToolResultKeepRecent, 3)
 })
 
 test('resolveConfig accepts every optional key', () => {
@@ -41,6 +44,9 @@ test('resolveConfig accepts every optional key', () => {
     retainRatio: 0.1,
     requireNotes: true,
     inlineNotes: true,
+    pruneToolResults: true,
+    pruneToolResultMinChars: 4096,
+    pruneToolResultKeepRecent: 5,
   })
   assert.equal(cfg.enabled, false)
   assert.equal(cfg.auto, false)
@@ -55,6 +61,9 @@ test('resolveConfig accepts every optional key', () => {
   assert.equal(cfg.retainRatio, 0.1)
   assert.equal(cfg.requireNotes, true)
   assert.equal(cfg.notesDir, '/tmp/notes')
+  assert.equal(cfg.pruneToolResults, true)
+  assert.equal(cfg.pruneToolResultMinChars, 4096)
+  assert.equal(cfg.pruneToolResultKeepRecent, 5)
 })
 
 test('resolveConfig rejects malformed values by key name', () => {
@@ -85,6 +94,11 @@ test('resolveConfig rejects malformed values by key name', () => {
     [{ thresholdTokens: -1 }, /`thresholdTokens` must be a non-negative integer/],
     [{ thresholdTokens: 100 }, /`thresholdTokens` must be 0 or an integer >= 256/],
     [{ requireNotes: 'yes' }, /`requireNotes` must be a boolean/],
+    [{ pruneToolResults: 'x' }, /`pruneToolResults` must be a boolean/],
+    [{ pruneToolResultMinChars: 100 }, /`pruneToolResultMinChars` must be an integer >= 512/],
+    [{ pruneToolResultMinChars: 2.5 }, /`pruneToolResultMinChars`/],
+    [{ pruneToolResultKeepRecent: -1 }, /`pruneToolResultKeepRecent` must be an integer in 0\.\.20/],
+    [{ pruneToolResultKeepRecent: 21 }, /`pruneToolResultKeepRecent`/],
     [{ thresholdRation: 0.9 }, /unknown config key `thresholdRation`/],
     [{ notesDir: '/tmp/n', enabld: false }, /unknown config key `enabld`/],
   ]

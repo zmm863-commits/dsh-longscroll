@@ -74,13 +74,54 @@ test('client module exposes apply/inject plus pure functions without touching th
   const { exports } = loadClient()
   assert.deepEqual([...exports.inject], ['slots'])
   assert.equal(typeof exports.apply, 'function')
-  for (const name of ['isInert', 'buttonTitle', 'runRollover', 'readDraft', 'fetchWindowState', 'settingsDraftFromConfig', 'formatProviderThresholds', 'parseProviderThresholds', 'buildSettingsPatch', 'fetchSettingsState', 'postSettings']) {
+  for (const name of ['isInert', 'buttonTitle', 'runRollover', 'readDraft', 'fetchWindowState', 'hudSummary', 'hudDetails', 'hudPruningLabel', 'settingsDraftFromConfig', 'formatProviderThresholds', 'parseProviderThresholds', 'buildSettingsPatch', 'fetchSettingsState', 'postSettings', 'formatRatioPercent']) {
     assert.equal(typeof exports[name], 'function', `${name} should be exported for tests`)
   }
   assert.equal(exports.SETTINGS_ROUTE, '/dsh-longscroll/settings')
   assert.equal(exports.COMMAND, '/longscroll')
   assert.ok(exports.COPY.aria.length > 0)
   assert.ok(exports.COPY.title.includes('/longscroll'))
+})
+
+test('settings help: every row has a folded plain-language explanation', () => {
+  const { exports } = loadClient()
+  const help = plain(exports.SETTINGS_HELP)
+  const toggles = [
+    'enabled', 'auto', 'keepCurrentTurn', 'autoContinue', 'continueOnTruncation',
+    'pruneToolResults', 'requireNotes', 'inlineNotes',
+  ]
+  const inputs = [
+    'thresholdRatio', 'thresholdTokens', 'minAddedTokens', 'fallbackBufferTokens',
+    'maxConsecutiveRecoveries', 'maxTruncatedContinues', 'maxToolOutputTokens',
+    'pruneToolResultMinChars', 'pruneToolResultKeepRecent', 'pinnedConstraints',
+    'maxNotesTokens', 'notesDir', 'routeThresholds', 'providerThresholds',
+  ]
+  for (const key of [...toggles, ...inputs]) {
+    const entry = help[key]
+    assert.ok(entry, `${key} should have help copy`)
+    assert.equal(typeof entry.label, 'string')
+    assert.ok(entry.label.length > 0, `${key} should have a plain label`)
+    assert.equal(typeof entry.what, 'string')
+    assert.ok(entry.what.length > 0, `${key} should explain what it does`)
+    assert.ok(
+      typeof entry.impact === 'string' || typeof entry.tip === 'string',
+      `${key} should explain the trade-off or how to set it`,
+    )
+    const copy = JSON.stringify(entry)
+    for (const jargon of [
+      'ctx_notes', 'new_context', 'max-tokens', 'agent.steer', 'turn-stopping',
+      'prompt cache', '/longscroll', '强制带', '门控', '内联', '阈值', '挂载',
+    ]) {
+      assert.ok(!copy.includes(jargon), `${key} help should avoid jargon: ${jargon}`)
+    }
+  }
+  for (const key of toggles)
+    assert.equal(typeof help[key].impact, 'string', `${key} should explain what turning it off does`)
+  for (const key of inputs)
+    assert.equal(typeof help[key].tip, 'string', `${key} should explain how to set it`)
+  assert.equal(exports.formatRatioPercent(0.75), '75%（0.75）')
+  assert.equal(exports.formatRatioPercent(0.017), '1.7%（0.017）')
+  assert.equal(exports.formatRatioPercent(undefined), '—')
 })
 
 test('isInert: missing props or explicit inert state disables; absent/failed state fails open', () => {
@@ -243,8 +284,9 @@ test('apply injects the stylesheet and registers the composer button with the ex
   assert.equal(styles.length, 1)
   assert.equal(styles[0].dataset.plugin, 'dsh-longscroll')
   assert.ok(styles[0].textContent.includes('button.dls-btn'))
+  assert.ok(styles[0].textContent.includes('button.dls-hud'))
   assert.deepEqual(injectCalls, ['conversation.input.right', 'settings.section'])
-  assert.equal(registrations.length, 2)
+  assert.equal(registrations.length, 3)
   const button = registrations.find((entry) => entry.definition.name === 'conversation.input.right')
   assert.ok(button)
   assert.equal(button.definition.id, 'dsh-longscroll-button')
@@ -254,6 +296,14 @@ test('apply injects the stylesheet and registers the composer button with the ex
   assert.deepEqual(Object.keys(injected), ['sessionId'])
   assert.equal(typeof button.render, 'function')
   assert.doesNotThrow(() => button.render({ sessionId: 'session-xyz' }))
+  const hud = registrations.find((entry) => entry.definition.id === 'dsh-longscroll-hud')
+  assert.ok(hud, 'HUD slot registration expected')
+  assert.equal(hud.definition.name, 'conversation.input.right')
+  assert.equal(hud.definition.order, 89)
+  assert.deepEqual(Object.keys(hud.definition.inject('session-xyz')), ['sessionId'])
+  assert.equal(hud.definition.inject('session-xyz').sessionId, 'session-xyz')
+  assert.equal(typeof hud.render, 'function')
+  assert.doesNotThrow(() => hud.render({ sessionId: 'session-xyz' }))
   const section = registrations.find((entry) => entry.definition.name === 'settings.section')
   assert.ok(section, 'settings.section registration expected')
   assert.equal(section.definition.id, 'longscroll')
@@ -265,7 +315,7 @@ test('apply injects the stylesheet and registers the composer button with the ex
   for (const dispose of disposers) dispose()
   assert.equal(removed.length, 1)
   assert.equal(removed[0], styles[0])
-  assert.deepEqual(registerDisposals, ['dsh-longscroll-button', 'longscroll'])
+  assert.deepEqual(registerDisposals, ['dsh-longscroll-button', 'dsh-longscroll-hud', 'longscroll'])
   assert.ok(injectCalls.includes('inject-dispose'))
 })
 
@@ -409,6 +459,9 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
     routeThresholds: { 'deepseek/deepseek-chat': 0.65 },
     thresholdTokens: 123456,
     notesDir: '/tmp/notes',
+    pruneToolResults: true,
+    pruneToolResultMinChars: 2048,
+    pruneToolResultKeepRecent: 4,
     retainRatio: 0.1,
   })
   assert.deepEqual(plain(draft), {
@@ -431,13 +484,16 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
     routeThresholds: 'deepseek/deepseek-chat: 0.65',
     thresholdTokens: '123456',
     notesDir: '/tmp/notes',
+    pruneToolResults: true,
+    pruneToolResultMinChars: '2048',
+    pruneToolResultKeepRecent: '4',
   })
   assert.equal(exports.formatProviderThresholds(null), '')
   assert.equal(exports.formatProviderThresholds({}), '')
   assert.deepEqual(plain(exports.parseProviderThresholds('')), {})
   assert.deepEqual(plain(exports.parseProviderThresholds('kiro-vision: 0.75\nazure=0.8, qwen:0.6')), { 'kiro-vision': 0.75, azure: 0.8, qwen: 0.6 })
-  assert.throws(() => exports.parseProviderThresholds('bad line'), /provider: 比例/)
-  assert.throws(() => exports.parseProviderThresholds('kiro-vision: nope'), /行无效/)
+  assert.throws(() => exports.parseProviderThresholds('bad line'), /服务商: 比例/)
+  assert.throws(() => exports.parseProviderThresholds('kiro-vision: nope'), /这一行不对/)
 
   const patch = exports.buildSettingsPatch({ ...draft, pinnedConstraints: ['  规则 A  ', '   '], notesDir: '  ' })
   assert.equal(patch.thresholdRatio, 0.72)
@@ -450,13 +506,16 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
   assert.equal(patch.maxTruncatedContinues, 4)
   assert.equal(patch.inlineNotes, true)
   assert.equal(patch.notesDir, null)
+  assert.equal(patch.pruneToolResults, true)
+  assert.equal(patch.pruneToolResultMinChars, 2048)
+  assert.equal(patch.pruneToolResultKeepRecent, 4)
   assert.equal(patch.keepCurrentTurn, false)
   assert.equal(patch.requireNotes, true)
   assert.throws(() => exports.buildSettingsPatch({ ...draft, thresholdRatio: 'abc' }), /必须是数字/)
   assert.throws(() => exports.buildSettingsPatch({ ...draft, pinnedConstraints: Array.from({ length: 9 }, (_, i) => 'r' + i) }), /最多 8 条/)
   assert.throws(() => exports.buildSettingsPatch({ ...draft, pinnedConstraints: ['x'.repeat(241)] }), /最长 240 字/)
-  assert.throws(() => exports.buildSettingsPatch({ ...draft, routeThresholds: 'bad line' }), /routeThresholds 每行应为/)
-  assert.throws(() => exports.buildSettingsPatch({ ...draft, routeThresholds: 'noslash: 0.7' }), /routeThresholds 行无效/)
+  assert.throws(() => exports.buildSettingsPatch({ ...draft, routeThresholds: 'bad line' }), /服务商\/模型: 比例/)
+  assert.throws(() => exports.buildSettingsPatch({ ...draft, routeThresholds: 'noslash: 0.7' }), /这一行不对/)
   assert.deepEqual(plain(exports.parseRouteThresholds('')), {})
   assert.deepEqual(plain(exports.parseRouteThresholds('deepseek/deepseek-chat: 0.7\nopenai/gpt-5=0.65')), { 'deepseek/deepseek-chat': 0.7, 'openai/gpt-5': 0.65 })
   assert.equal(exports.formatRouteThresholds({ 'deepseek/deepseek-chat': 0.7 }), 'deepseek/deepseek-chat: 0.7')
@@ -469,6 +528,9 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
   assert.equal(defaults.continueOnTruncation, false)
   assert.equal(defaults.inlineNotes, false)
   assert.equal(defaults.notesDir, '')
+  assert.equal(defaults.pruneToolResults, false)
+  assert.equal(defaults.pruneToolResultMinChars, '12000')
+  assert.equal(defaults.pruneToolResultKeepRecent, '3')
 })
 
 test('settings helpers: fetchSettingsState and postSettings handle ok, errors and network failure', async () => {
@@ -507,4 +569,83 @@ test('settings helpers: fetchSettingsState and postSettings handle ok, errors an
   })
   assert.ok((await offline.fetchSettingsState()).error.includes('network down'))
   assert.ok((await offline.postSettings({ reset: true })).error.includes('network down'))
+})
+
+test('hudSummary hides when disabled/unmounted/hud absent and summarizes live state', () => {
+  const { exports } = loadClient()
+  assert.equal(exports.HUD_POLL_MS, 6000)
+  assert.equal(exports.hudSummary(null), null)
+  assert.equal(exports.hudSummary({ ok: false, engineMounted: true, hud: {} }), null)
+  assert.equal(exports.hudSummary({ ok: true, disabled: true, hud: {} }), null)
+  assert.equal(exports.hudSummary({ ok: true, engineMounted: false, hud: {} }), null)
+  assert.equal(exports.hudSummary({ ok: true, engineMounted: true, hud: null }), null)
+  const state = {
+    ok: true, engineMounted: true, windowNo: 3, archivable: true,
+    hud: {
+      percentUsed: 62, band: 'grace', windowNo: 3,
+      notes: { state: 'stale', eventsAfter: 4 },
+      usedTokens: 62000, contextWindow: 100000, remainingTokens: 38000,
+      thresholdTokens: 50000, forceAt: 58192, toForced: 0, thresholdRatio: 0.75,
+      auto: true, requireNotes: true, inlineNotes: false,
+      rollover: { count: 2, lastAt: '2026-12-18T01:00:00.000Z', lastTrigger: 'pressure' },
+      lastSkip: { reason: 'below threshold', at: '2026-12-18T00:59:00.000Z' },
+      lastRefusal: null,
+      pruning: { enabled: true, passes: 2, resultsPruned: 3, tokensSavedEstimate: 4321, charsRemoved: 15000, lastAt: '2026-12-18T01:05:00.000Z', lastMode: 'pressure' },
+    },
+  }
+  const summary = exports.hudSummary(state)
+  assert.equal(summary.label, '62%')
+  assert.equal(summary.windowLabel, '#3')
+  assert.equal(summary.bandLabel, '收尾带')
+  assert.equal(summary.noteMark, '笔记旧')
+  assert.ok(summary.title.includes('62%'))
+  assert.ok(summary.title.includes('收尾带'))
+  assert.ok(summary.title.includes('笔记过期'))
+  const rows = exports.hudDetails(state)
+  assert.ok(rows.some((row) => row.label === '压力带' && row.value === '收尾带'))
+  assert.ok(rows.some((row) => row.label === '上下文' && row.value.includes('62,000 / 100,000 tok (62%)')))
+  assert.ok(rows.some((row) => row.label === '笔记' && row.value.includes('过期')))
+  assert.ok(rows.some((row) => row.label === '最近跳过' && row.value.includes('below threshold')))
+  assert.ok(rows.some((row) => row.label === '累计换窗' && row.value.includes('2 次') && row.value.includes('pressure')))
+  assert.ok(rows.some((row) => row.label === '窗口内减重' && row.value.includes('开') && row.value.includes('3 个结果') && row.value.includes('4,321 tok')))
+  assert.equal(exports.hudPruningLabel(null), '关')
+  assert.equal(exports.hudPruningLabel({ enabled: false }), '关')
+  assert.ok(exports.hudPruningLabel({ enabled: false, resultsPruned: 2, tokensSavedEstimate: 200 }).includes('历史累计减重 2 个结果'))
+  assert.ok(exports.hudPruningLabel({ enabled: true, resultsPruned: 0 }).includes('尚未触发'))
+  // fresh notes produce no warning tag; quiet band is communicated via data attribute only.
+  const fresh = exports.hudSummary({ ...state, hud: { ...state.hud, band: 'quiet', percentUsed: 12, notes: { state: 'fresh' } } })
+  assert.equal(fresh.noteMark, '')
+  assert.equal(fresh.bandLabel, '平静带')
+})
+
+test('apply decorates bare /longscroll through commandUi so one Enter still rolls over', () => {
+  const { exports } = loadClient({ document: makeDocument().doc })
+  const decorated = []
+  const calls = []
+  let injected = null
+  const slots = {
+    inject(name, factory) { for (const _ of factory()) { /* drain */ } return () => {} },
+    register() { return () => {} },
+  }
+  const ctx = {
+    effect(fn) { const r = fn(); return typeof r === 'function' ? r : () => {} },
+    slots,
+    inject(deps, callback) {
+      injected = deps
+      callback({
+        effect(fn) { const r = fn(); return typeof r === 'function' ? r : () => {} },
+        commandUi: { decorate(definition) { decorated.push(definition); return () => {} } },
+        sessions: { binding: (id) => (id === 'sess-1' ? { session: { command: async (line) => { calls.push(line); return { ok: true, value: { matched: true } } } } } : undefined) },
+      })
+    },
+  }
+  exports.apply(ctx)
+  assert.deepEqual([...injected], ['commandUi', 'sessions'])
+  assert.equal(decorated.length, 1)
+  assert.equal(decorated[0].name, 'longscroll')
+  assert.equal(decorated[0].ui.kind, 'action')
+  assert.equal(decorated[0].available(), true)
+  decorated[0].ui.run({ sessionId: 'sess-1' })
+  assert.deepEqual(calls, ['/longscroll'])
+  assert.doesNotThrow(() => decorated[0].ui.run({ sessionId: 'missing' }))
 })

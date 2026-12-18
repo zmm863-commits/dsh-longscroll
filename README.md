@@ -8,9 +8,13 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 
 [English](README.en.md)
 
-![输入框内的换窗按钮](screenshots/button.png)
+![输入框内的上下文 HUD 与白猫换窗按钮](screenshots/button.png)
 
 ![长卷设置界面（Settings → 长卷 LongScroll）](screenshots/settings.png)
+
+![HUD 浮层中的窗口内减重读数](screenshots/hud-popover.png)
+
+![Settings → 长卷 LongScroll 的旧的长输出自动精简卡片（点开问号说明）](screenshots/prune-settings.png)
 
 ## 它能做什么
 
@@ -19,10 +23,10 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 - **交接锚点写具体内容**：新窗口第一条消息不再只有一句「窗口已换」——带 `Task:`、`Latest user request:`（最新真实用户请求摘录）、`Last action:`、`Last assistant reply:`（最后助手正文摘录），每条机械截断并强制脱敏；再叠加用户约束、固定规则与机械事实（files touched / commands run / last tool error），没写 `ctx_notes` 也能直接接上刚才在做什么。
 - **笔记新鲜度门**：交接笔记落后于实际进度时，锚点降级为 ⚠️ STALE 警示 + 机械活动尾，绝不背书过期状态。
 - **工作笔记 `ctx_notes`**：write / append / read / search / list 五操作，跨压缩、跨换窗存活。
-- **无损回查 `ctx_history`**：窗口清单、按 seq 精确回读、全文检索归档内容。
+- **无损回查 `ctx_history`**：窗口清单（含每窗卡片）、按 seq 精确回读、BM25 排序 + 条件过滤的全文检索归档内容。
 - **预算可见 `get_context_remaining`**：实时读取当前会话的 total / window / remaining。
 - **主动换窗 `new_context`**：模型自己请求开新窗，本步采样完成后生效，不打断当前步。
-- **人工命令 `/longscroll`**：一条命令立即换窗，回执为人读中文，成功 ✅ / 失败 ❌，绝不静默降级。
+- **人工命令 `/longscroll`**：一条命令立即换窗，回执为人读中文，成功 ✅ / 失败 ❌，绝不静默降级；另有 `status|why|stats|notes|help` 只读诊断子命令。
 - **一键换窗按钮**：输入框工具行 26px 正圆按钮（蓝底金环 + 白猫图案，与插件图标、README banner 同一只白猫），点击等同 `/longscroll`，草稿自动保护。
 - **三带自动换窗**：quiet → grace 提醒 → forced 自动换窗，宿主事件驱动，阈值统一 0.75（含 provider 覆盖）；提醒不再只说「换窗」，而是带当前预算数字并明确列出要写进 `ctx_notes` 的 7 项具体内容。
 - **预算方程阈值**：触发线 = min(ratio × 窗口, 可用墙 − 缓冲)，可用墙 = 窗口 − 输出预留（max_tokens），不会在 provider 墙前空等。
@@ -33,8 +37,14 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 - **忙碌时 `/longscroll` 排队（1.6.0）**：智能体正忙时不再直接报错丢弃请求——初回执立即显示「已排队」，等本会话 `whenIdle` 后执行一次同样的零模型换窗；同一会话只排一条，插件卸载时取消等待。
 - **子代理自动换窗实测（1.6.0）**：host 引擎会收到并评估进程内子代理会话的 `agent/pre-step`；staging 真机中子代理会话实现了自动零模型换窗（窗口推进到 #18）。Agent Teams 成员由 subagent 工具创建，走同一条子代理会话路径；截断续写/零输出自愈仅对含真实用户消息的会话生效，不会接管子代理。
 - **选择真值修正**：窗口按「最近一次真实请求的 provider/model」计算——会话中途切模型（如 deepseek → azure）不再被旧模型窗口骗过去。
+- **上下文 HUD（1.7.0）**：输入框白猫按钮旁新增水位胶囊，显示已用百分比、窗口号与笔记状态（无笔记/过期提示）；点开浮层可看压力带、上下文/阈值数字、自动换窗开关、累计换窗、最近一次评估跳过/被拒原因，并可直接点「现在换窗」触发无损换窗。HUD 与白猫按钮共用状态路由，探针失败时自动隐藏，不影响输入。
+- **Handoff 2.0（1.7.0）**：新窗口锚点改为固定四段账本——`Goal & constraints` / `Attempts & dead ends` / `State & files` / `Next step & open questions`，顶部加一行确定性 `Handoff readiness` 就绪度（READY/PARTIAL/WEAK + 分数 + 笔记/目标/最新请求/最后回复/下一步/约束/失败计数）；机械抽取近期失败工具结果（首行、有界、脱敏）与最后回复中的显式下一步措辞。四段结构同时写进提醒文案，7 项笔记清单与四段账本互相映射。
+- **只读诊断子命令（1.7.0）**：`/longscroll status`（当前窗口、已用/剩余、触发线/强制带、压力带、笔记、累计换窗）、`why`（为什么现在换/不换、最近跳过/被拒的原因）、`stats`（归档窗口/事件/token、零模型摘要计数、笔记段数）、`notes`（当前笔记摘要与正文）、`help`。不带参数的 `/longscroll` 和输入框白猫按钮仍保持一次回车/一键执行（命令声明 `input` hint 供带参数子命令识别，客户端用 `commandUi` bare-command 装饰保持裸命令一键语义）。
+- **窗口卡与检索 2.0（1.7.0）**：`ctx_history list` 为每个归档窗口附一行确定性卡片（最新真实用户请求、文件、命令、最后错误、失败工具数）；`ctx_history search` 改为本地 BM25 词法相关性排序（多词 AND、长度归一、显示 score），并新增 `window` / `tool` / `file` / `errors` 过滤条件，可与 `limit`、`archivedOnly` 组合。
+- **HMR 升级基建（1.7.0）**：preset 压缩后端改为 `lib/engine-isolated/` 自包含生成副本（`./engine` 导出指向它，`scripts/sync-engine-isolated.mjs` 维护并校验漂移）；host 与 preset 引擎不再共享任何本地模块 URL，避免修改共享模块时 host 被 preset Loader 条目卡在 pending。staging 实测 1.7.0→1.7.1-hmrprobe：修改 host+isolated `config.js` / `index.js` 并触发 HMR 后，Settings 版本与共享 `defaults.maxNotesTokens` 均刷新、`engineMounted: true`。
+- **窗口内工具结果减重（1.8.0，可选，默认关闭）**：开启 `pruneToolResults` 后，上下文达到自动换窗触发线时，先把当前窗口里旧的大工具结果（非错误、最近 N 个以外、超过字符阈值）替换成保留结构/错误行的摘要，再让换窗引擎重新测量——能留在原窗口就少一次整窗换窗。按 JSON / 表格 / 日志 / 代码 / 泛文本做确定性结构摘要，保留所有错误结果与最近 N 个结果；每个替换必须字符数与估算 token 双降且至少省 64 tokens，否则原样放行。原始事件不删，摘要首行带原 seq 与 `ctx_history read seqs=[N]`；HUD 浮层、`/longscroll status|stats`、`get_context_remaining` 与 `engine-state.json` 的 `pruning` 都有读数。真实 staging 1.8.0：52,481 字符的 `read` 结果（seq 19）被替换为 1,517 字符结构摘要（seq 22）、估算省 12,741 tokens，引擎复测低于触发线，窗口保持 #1；默认关闭，可在 Settings →「长卷 LongScroll」→「旧的长输出自动精简」开启（需 `auto: true`）。
 - **强制脱敏**：引擎自动生成的锚点文本过手机号 / 邮箱 / 证件号 / 企业名脱敏，命中只记数量，不回显原文。
-- **可观测**：`engine-state.json` 记录每次换窗触发源、拒绝原因、预算测量与逐会话证据账本（最近 8 个会话）。
+- **可观测**：`engine-state.json` 记录每次换窗触发源、拒绝原因、预算测量与逐会话证据账本（最近 8 个会话）；HUD 与 `/longscroll status|why` 都读取同一份状态。
 - **用户约束保持（1.2.0）**：换窗锚点自动带上最近至多 3 条从归档用户消息中机械抽取的硬约束（“不要改某文件”“必须先跑测试”，中英文指令词、问句排除、每条 120 字硬上限、强制脱敏），新窗口不先回查也能看到用户立的规矩。
 - **预算读数增强（1.2.0）**：`get_context_remaining` 返回可用输入上限、completion 预留、自动换窗阈值与强制带、当前窗口号、引擎可用性，并附加“按最近节奏还能走几步”的估算（`pace: ~… tokens/step → ~… step(s)`）。
 - **可选写前门禁 `requireNotes`（1.2.0）**：默认关闭；开启后无 `ctx_notes` 时 `new_context` 拒绝，自动压力换窗推迟到可用墙再执行。
@@ -45,8 +55,8 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 - **机械事实附录（1.3.0）**：笔记缺失或过时时，锚点从工具调用/结果里提取 files touched / commands run / last tool error（每条硬上限、强制脱敏）。
 - **审计账本 `rollovers.jsonl`（1.3.0）**：每次成功换窗追加一行 JSONL（触发源、会话、窗口号、归档事件数与 token），可被脚本消费。
 - **工具增强（1.3.0）**：`ctx_history` 的 list 附归档时间与来源、search 支持 `limit`（1..200，总数完整统计）与 `archivedOnly`、新增 `windows` 别名；`new_context` 支持可选 `notes` 参数一次完成写笔记+换窗；`ctx_notes` 写入受 `maxNotesTokens` 约束、超限拒绝而非静默截断；`get_context_remaining` 增加 `notes: present|absent`（含 `requireNotes` 门禁状态）。
-- **界面化设置（1.5.0 起）**：**Settings →「长卷 LongScroll」** 可视化编辑全部常用配置（基础开关、阈值滑块、精确路由覆盖、固定规则列表、笔记上限与目录等）；**七个开关各自直接显示「作用 / 影响」两行说明**（它干嘛、何时生效、关闭后停用哪些能力、怎么恢复）；保存经 DSH 官方 `configEditor` 校验后写入 profile 的 `cordis.patch.yml` 并自动热重载；支持「恢复默认配置」、只读运行状态（版本 / 压缩后端 / 累计换窗 / 生效阈值 / 审计账本路径）与明确的中文错误提示。
-- **类型与发布自检**：TypeScript 类型声明（`types/*.d.ts`、`npm run typecheck`）；`npm run preflight` 发布前自检（单测、preset 漂移、`npm pack` 干跑、图标 / README 引用 / 品牌检查等）。
+- **界面化设置（1.5.0 起，1.8.0 可读性升级）**：**Settings →「长卷 LongScroll」** 可视化编辑全部常用配置（基础开关、阈值滑块、精确路由覆盖、固定规则列表、笔记上限与目录等）；**全部 22 个设置项的说明默认折叠在标题旁的小「?」按钮里**，点开才显示通俗解释（这是做什么的 / 关掉会怎样 / 怎么调），页面不再被长文案撑高；保存经 DSH 官方 `configEditor` 校验后写入 profile 的 `cordis.patch.yml` 并自动热重载；支持「恢复默认」、只读运行状态（版本 / 运行状态 / 累计换窗 / 当前换窗时机 / 换窗记录文件）与明确的中文错误提示。
+- **类型与发布自检**：TypeScript 类型声明（`types/*.d.ts`、`npm run typecheck`）；`npm run preflight` 发布前自检（单测、preset 漂移、隔离副本校验、`npm pack` 干跑、图标 / README 引用 / 品牌检查等）；`.github/workflows/publish.yml` 提供 npm Trusted Publishing（OIDC + provenance）发布工作流，需要在 npmjs 包设置里一次性登记本仓库的 Trusted Publisher（见工作流注释）。市场条目不再手写 `npm:` 字段——当前市场规范会自动从 npm registry 采集映射，手写字段会被校验拒绝。
 
 ## 环境要求
 
@@ -59,7 +69,7 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 
 | 平台 / 版本 | 状态 |
 |---|---|
-| DSH 0.3.0-rc.2 + Web profile | ✅ 已验证（1.6.0 开发期）：独立 staging 真实跑通截断后同轮续写（600-token 上限被截断 → steer → 续写完成，`truncatedContinues: 1`）与子代理会话自动换窗（窗口推进到 #18）；1.5.0 已验证自动换窗、`keepCurrentTurn`、手动按钮、preset 内 `/compact`、Settings 保存/恢复默认/停用重开、五（现七）开关作用与影响说明、具体交接内容与提醒清单、账本/状态一致 |
+| DSH 0.3.0-rc.2 + Web profile | ✅ 已验证（1.8.0 开发期）：干净 staging Web 真实 Chromium 跑通窗口内工具结果减重（read 52,481 字符结果 → seq 19→22 替换、估算省 12,741 tokens、引擎复测 11,482 < 触发线 17,826、未换窗、无 `compaction/summary`）、HUD 浮层减重读数、`/longscroll status|stats` 与设置新键保存/热重载（`pruneToolResultKeepRecent` 先 0→3，UI 改版后 3→4→3）；设置页 22 项说明默认全部折叠、22 个「?」按钮逐一点开/收起、`aria-expanded`/`aria-controls` 正确；主实例（`/dsh`）从 1.6.0 运行中热升级到 1.8.0（替换 1.8.0 包 + 有效 YAML 注释触发 profile HMR，`engine-state.version=1.8.0`、`engineMounted:true`、`include:dsh-longscroll` active，未重启）；1.7.0 已验证 HUD 显示/浮层、`/longscroll status/why/stats/notes` 回执、手动换窗（10 事件 / ~1,591 tok）、Handoff 2.0 锚点与账本、Settings 保存并热重载；1.6.0 已验证截断后同轮续写（`truncatedContinues: 1`）与子代理自动换窗（窗口推进到 #18）；1.5.0 已验证自动换窗、`keepCurrentTurn`、手动按钮、preset 内 `/compact`、Settings 保存/恢复默认/停用重开、具体交接内容与提醒清单、账本/状态一致 |
 | DSH 其他版本（<0.3.0-rc.2 或后续版本） | 未验证：`engines.dsh` 限定 `^0.3.0-rc.2`；升级 DSH 后先跑 `node scripts/sync-presets.mjs` 与 `npm run preflight`（`--check` 会点名 preset 漂移） |
 | Node.js | ✅ `>=20`（本机 24.22.3） |
 | 无 `webServer` 的 profile（如 headless） | ❌ 当前不激活：宿主等待 `webServer` 注入；请使用 Web/Desktop profile |
@@ -71,7 +81,9 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 - **配置严格校验**：未知配置键点名报错；拼错的键不会被静默忽略。
 - **preset 统一接管**：五个 shipped preset 的压缩组后端替换为 `dsh-longscroll/engine`（engine-only、`auto:false`），自动换窗由 host 引擎驱动，preset 内 `/compact` 也走零模型换窗。
 - **数据与路径**：状态路由 `/dsh-longscroll/state`、设置路由 `/dsh-longscroll/settings`；笔记、探针与审计账本在 `<dsh home>/dsh-longscroll/`；按钮类 `.dls-btn`。
-- **更多读取面**：`pinnedConstraints`、`requireNotes`、`rollovers.jsonl`、`ctx_history` 的 `windows` / `limit` / 时间与来源、`new_context(notes)`、`get_context_remaining` 的阈值 / 强制带 / 引擎 / 窗口 / pace / notes 行。
+- **更多读取面**：`pinnedConstraints`、`requireNotes`、`rollovers.jsonl`、`ctx_history` 的卡片 / BM25 / 过滤 / `limit` / 时间与来源、`new_context(notes)`、`get_context_remaining` 的阈值 / 强制带 / 压力带 / 引擎 / 窗口 / pace / notes 行、HUD 的 `hud` 字段。
+- **命令与输入控件**：`/longscroll` 带 `input` hint 以支持 `status|why|stats|notes|help`；客户端注册 `commandUi` bare-command 装饰，保证裸 `/longscroll` 与白猫按钮/「现在换窗」依旧一键执行，不要求二次回车。
+- **升级隔离**：`lib/engine-isolated/` 是由 `scripts/sync-engine-isolated.mjs` 生成的 preset 引擎自包含副本（`./engine` 导出指向它）；host 与 preset 引擎模块图零交集，`npm run check-engine` / preflight 校验生成物不漂移。
 
 ## 安装
 
@@ -110,26 +122,30 @@ dsh plugin --profile web add dsh-longscroll
 ## 快速上手（30 秒）
 
 1. 安装后启动 `dsh web`，引擎自动武装（`auto` 默认开启）。
-2. 正常开一个会话干活，输入框右侧会出现白猫圆钮，旁边是实时的上下文消耗表。
+2. 正常开一个会话干活，输入框右侧会出现白猫圆钮，旁边是上下文 HUD 水位胶囊（百分比 / 窗口号 / 笔记状态）；点开可看压力带与原因，并可直接「现在换窗」。
 3. 上下文消耗到 25 / 50 / 75% 时，模型收到分级提醒：带当前已用比例、剩余 token 与窗口大小，并列出要写进 `ctx_notes` 的 7 项具体内容（目标、决策与约束、改动与文件、当前结果、下一步、未决问题、细节位置）。
 4. 触发线之上、触发线 + 8192 tok 之内属于 grace 带：模型收到一次「现在写具体交接」的提醒（同样带 7 项清单与剩余 token），并被告知自动无损换窗已就绪、新窗口会带上最新用户请求/最后回复等机械内容。
 5. 越过 grace 带即自动换窗：零模型调用，与手动 `/longscroll` 完全同一条通路。
-6. 换窗后新窗口第一条消息就是交接锚点，注明窗口号与归档区间。
-7. 新窗口用 `ctx_notes read` 接笔记，用 `ctx_history search` 回查旧细节。
+6. 换窗后新窗口第一条消息就是交接锚点：注明窗口号、`Handoff readiness` 就绪度与四段账本（目标与约束 / 尝试与死路 / 状态与文件 / 下一步与未决问题）。
+7. 新窗口用 `ctx_notes read` 接笔记，用 `ctx_history search`（支持 BM25 排序与窗口/工具/文件/错误过滤）回查旧细节；随时可用 `/longscroll status|why|stats|notes` 诊断。
 8. 随时 `cat ~/.dsh/dsh-longscroll/engine-state.json` 查运行模式、阈值与换窗计数。
-9. 想改配置：打开 **Settings →「长卷 LongScroll」**，在界面里改开关、阈值与固定规则，点「保存并应用」即自动热重载。
+9. 想改配置：打开 **Settings →「长卷 LongScroll」**，在界面里改开关、阈值与固定规则，点「保存」即自动热重载。看不懂某一项时点标题旁的「?」看通俗说明。
 10. 不想要了：`dsh plugin --profile web remove dsh-longscroll`，卸载即净。
+
+可选：如果希望旧的大工具输出少占窗口、减少整窗换窗次数，在 **Settings →「长卷 LongScroll」→「旧的长输出自动精简」** 打开开关并保存（默认关闭；需保持 `auto` 开启）。被替换的结果首行会给出原 seq 与 `ctx_history read seqs=[N]`，随时可逐字回查原文。
 
 ## 设置界面
 
 入口：**DSH 账户菜单 → Settings → 左侧「长卷 LongScroll」**。页面提供：
 
-- **基础开关**：`enabled`、`auto`、`keepCurrentTurn`、`autoContinue`、`continueOnTruncation`；每个开关下方都直接标出 **作用**（它做什么、何时生效）与 **影响**（关闭后会停用哪些能力、有什么代价、如何恢复）。
-- **换窗阈值与提醒**：`thresholdRatio`（滑块 + 数值）、`thresholdTokens`（绝对上限，0=关闭）、`minAddedTokens`、`fallbackBufferTokens`、`maxConsecutiveRecoveries`、`maxTruncatedContinues`（单轮续写 0–5 次）、`maxToolOutputTokens`（`ctx_notes` / `ctx_history` 单次读取上限）
+- **基础开关**：`enabled`、`auto`、`keepCurrentTurn`、`autoContinue`、`continueOnTruncation`。每项标题旁有小「?」按钮，点开才显示通俗说明（默认折叠）；开关标题也改为白话说法，例如「换窗时保留正在聊的这一轮」「空白回复时自动继续」「写一半断了自动接着写」。
+- **换窗时机与次数**：`thresholdRatio`（滑块 + 数值，旁边把 0.75 显示成 75%）、`thresholdTokens`（固定上限，0=关闭）、`minAddedTokens`、`fallbackBufferTokens`、`maxConsecutiveRecoveries`、`maxTruncatedContinues`（单轮续写 0–5 次）、`maxToolOutputTokens`（`ctx_notes` / `ctx_history` 单次读取上限）。说明同样折叠在「?」里，统一用「这是做什么的 / 怎么调」。
+- **窗口内工具结果减重（1.8.0，设置页卡片名「旧的长输出自动精简」）**：`pruneToolResults`（默认关闭）、`pruneToolResultMinChars`（默认 12000，≥512）、`pruneToolResultKeepRecent`（默认 3，0–20）。开关与两个数字输入的说明默认折叠在「?」里：仅当 `auto: true` 且长卷引擎接管压缩、聊天快满到自动换窗时机时才会精简旧的大工具结果；原始内容保留，模型可按编号回读。
 - **交接与笔记**：`requireNotes`、`inlineNotes`（把当前 `ctx_notes` 原文内联进新窗口锚点）、`pinnedConstraints`（最多 8 条，每条 ≤240 字，可逐条增删）、`maxNotesTokens`、`notesDir`
-- **高级**：`routeThresholds`（每行精确 `provider/model: 比例`）、`providerThresholds`（每行 `provider: 比例`，留空表示不覆盖）、只读运行状态（版本 / 压缩后端 / 累计换窗 / 生效阈值 / 审计账本路径）
-- **操作**：「保存并应用」经 DSH 官方 `configEditor` 校验后写入 profile 的 `cordis.patch.yml`，随后热重载并自动刷新当前值；「恢复默认配置」需二次确认，恢复出厂默认值；保存失败会在页面顶部显示具体原因。无 `configEditor` / 插件 entry 的 profile 自动降级为只读并给出说明。
-- **关闭后仍可回来**：停用「启用长卷」并保存后，工具、命令、自动换窗、提醒、`new_context` 与输入框白猫按钮都会停用或隐藏，但 Settings 设置页仍保留（状态显示「压缩后端：已停用」并给出提示），打开开关保存即可恢复，无需手改 YAML。
+- **高级（一般不用改）**：`routeThresholds`（每行精确 `provider/model: 比例`）、`providerThresholds`（每行 `provider: 比例`，留空表示不覆盖）、只读运行状态（版本 / 运行状态 / 累计换窗 / 当前换窗时机 / 换窗记录文件）
+- **操作**：「保存」经 DSH 官方 `configEditor` 校验后写入 profile 的 `cordis.patch.yml`，随后热重载并自动刷新当前值；「恢复默认」需二次确认，恢复出厂默认值；保存失败会在页面顶部显示具体原因。无 `configEditor` / 插件 entry 的 profile 自动降级为只读并给出说明。
+- **关闭后仍可回来**：停用「启用长卷」并保存后，工具、命令、自动换窗、提醒、`new_context` 与输入框白猫按钮/上下文 HUD 都会停用或隐藏，但 Settings 设置页仍保留（状态显示「长卷：已停用」并给出提示），打开开关保存即可恢复，无需手改 YAML。
+- **1.8.0 新增 3 个配置键**：`pruneToolResults`（默认 `false`）、`pruneToolResultMinChars`（默认 `12000`）、`pruneToolResultKeepRecent`（默认 `3`）；默认关闭，不改变 1.7.0 的默认行为。1.7.0 的 HUD、Handoff 2.0、窗口卡、BM25 检索与命令诊断默认开启、不需要配置。`npm run preflight` 的隔离副本校验与单测保证生成物/行为一致。
 
 仍可直接编辑 profile 的 `cordis.patch.yml`，与界面保存等价。
 
@@ -138,12 +154,15 @@ dsh plugin --profile web add dsh-longscroll
 - **看还剩多少预算**：对模型说「还剩多少上下文」，它会调用 `get_context_remaining` 返回 total / window / remaining。
 - **手动立即换窗**：在输入框敲 `/longscroll`，一秒内归档旧窗口并开新窗，回执首行给出新窗口号与归档量。
 - **点按钮换窗**：点输入框工具行的白猫圆钮，效果与 `/longscroll` 完全一致，未发送的草稿原样保留。
+- **看 HUD 与快速换窗**：输入框尾部白猫按钮旁的小胶囊显示 `已用% · #窗口号 · 笔记状态`；点开浮层看压力带、已用/阈值/强制带、自动换窗设置、累计换窗、最近跳过/被拒原因与「窗口内减重」读数，点「现在换窗」等同一次 `/longscroll`（同样保留草稿）。
+- **回查被减重替换的原文**：开启窗口内减重后，旧的大工具结果会变成结构化摘要；摘要首行给出原 seq，`ctx_history read seqs=[原 seq]` 可逐字取回，`ctx_history search "关键词" archivedOnly=true` 也会搜到被替换下来的原文（替换事件在整窗换窗前仍算 live）。
+- **诊断子命令**：`/longscroll status`（当前读数与压力带）、`/longscroll why`（为什么现在不换/何时会换、最近跳过/被拒原因）、`/longscroll stats`（归档窗口/事件/token、零模型摘要计数、笔记段数）、`/longscroll notes`（笔记状态 + 正文）、`/longscroll help`（用法）。不带参数仍立即换窗。
 - **写交接笔记**：让模型 `ctx_notes write` 把当前任务、已改文件、下一步写成笔记——换窗后它就靠这份笔记继续；建议按提醒里的 7 项清单写：目标、决策与约束、改动与文件、当前结果、下一步、未决问题、细节位置。
-- **没写笔记也有具体交接**：锚点自带 `Latest user request:` / `Last assistant reply:`（各 ≤180 字摘录）+ `Task:` / `Last action:` + 用户约束 + 固定规则 + 机械事实（files touched / commands run / last tool error），都经过强制脱敏与最坏模板计价。
+- **没写笔记也有具体交接**：`Handoff readiness` 一行先说明交接覆盖率，再按四段账本依次给出 `Task:` / `Latest user request:` / `Last assistant reply:`（各 ≤180 字摘录）、`Last action:`、用户约束、固定规则、最近失败工具结果、机械事实（files touched / commands run / last tool error）与从最后回复抽出的下一步措辞；都经过强制脱敏与最坏模板计价。
 - **追加一段笔记**：`ctx_notes append` 在笔记尾部追加一段（带标题），不覆盖先前内容。
 - **读回笔记**：`ctx_notes read` 按段读取，跨窗口、跨会话都读得到。
-- **列归档窗口**：`ctx_history list` 打印每个窗口的 seq 区间、事件数与估算 token，并指出当前活窗口。
-- **全文检索归档**：`ctx_history search "报错关键词"` 在全部归档内容里搜，返回命中事件与 seq。
+- **列归档窗口**：`ctx_history list` 打印每个窗口的 seq 区间、事件数、估算 token 与**窗口卡**（ask / files / commands / last error / failed tools），并指出当前活窗口。
+- **全文检索归档**：`ctx_history search "报错关键词"` 用本地 BM25 排序并显示 score；支持 `window=N`、`tool=...`、`file=...`、`errors=true` 过滤，可与 `limit`、`archivedOnly=false` 组合。
 - **按 seq 精读**：`ctx_history read seqs=[12,13,14]` 逐字回读原始事件，一个字符都不少。
 - **让模型自己换窗**：模型调用 `new_context`，当前步采样结束后立即换窗，适合「这个任务已收尾」的时刻。
 - **查运行状态**：`cat ~/.dsh/dsh-longscroll/engine-state.json` 看模式、阈值、最近一次测量与拒绝原因。
@@ -160,18 +179,38 @@ dsh plugin --profile web add dsh-longscroll
 Input:  /longscroll
 Output: ✅ 换窗完成：新窗口 #2 · 归档 223 条 (~121,034 tok)
 
+Input:  /longscroll status
+Output: 长卷 LongScroll 状态（v1.7.0） · 窗口 #2
+        上下文: 已用 52,000 / 100,000 tokens (52%) · 剩余 48,000 · p/m
+        阈值: 触发线 50,000 (ratio 0.75) · 强制带起点 58,192 · 当前: 收尾带…
+        笔记: 过期（最后写入 …；其后有 4 条活动事件）
+        换窗: 累计 2 次 · 最近 2026-…（pressure）
+
+Input:  /longscroll why
+Output: 为什么现在换/不换窗？
+        - 当前: 收尾带（已用 52,000 / 触发线 50,000 / 强制带 58,192）
+        - 处于收尾带：先补齐 ctx_notes，可手动 /longscroll 或调用 new_context…
+        - 最近一次评估跳过: awaiting ctx_notes (requireNotes)（…）
+
 Input:  ctx_history list
-Output: window #1: seqs 10–827 (223 events, ~121034 tokens archived) · live window: #2
+Output: window #1: seqs 10–827 (223 events, ~121034 tokens archived, at 2026-…, by rollover-template)
+          card: ask: 修复设置页开关说明 · files: lib/client.js, README.md · commands: npm test · failed tools: 1
+        live window: #2
 
 Input:  换窗提交（任意触发源）
 Output: 新窗口首条以 [longscroll rollover] Context window #2 opened. 开头，并带具体交接内容：
-        Task: 修复设置页开关说明 · Latest user request: 开关要告诉用户干嘛、会影响什么
-        Last action: 编辑 lib/client.js · Last assistant reply: 已补齐七个开关说明，下一步跑测试
+        Handoff readiness: READY 7/7 — notes=fresh; goal=yes; latest-request=yes; last-reply=yes; next-step=yes; constraints=1; failures=0.
+        Ledger — Goal & constraints: Task: 修复设置页开关说明 · Latest user request: 开关要告诉用户干嘛、会影响什么
+        Ledger — Attempts & dead ends: Recent failed tool results (mechanical…): Error: test failed…
+        Ledger — State & files: Last action: 编辑 lib/client.js · Last assistant reply: 已补齐八个开关说明，下一步跑测试
+        Ledger — Next step & open questions: Next step (mechanical, from last reply — verify): 下一步跑测试
         Constraints the user set: “不要改 package.json” · Pinned rules: “必须先跑测试”
         Recorded facts: files touched: lib/client.js; commands run: npm test
 
-Input:  ctx_history search <关键词>
-Output: 跨窗命中 23 条，逐条给出事件 seq 与摘要行
+Input:  ctx_history search "报错关键词" errors=true window=1
+Output: 3 hit(s):
+        seq 42 · tool/result · score 4.12 · Error: test failed…
+        seq 17 · tool/result · score 3.80 · …
 
 Input:  笔记落后于活动时触发换窗
 Output: 锚点降级为 ⚠️ Handoff notes are STALE — last ctx_notes write ...: 先 ctx_history 核对
@@ -183,13 +222,16 @@ Output: JSON 快照，含 version / effectiveThresholds / functioning.lastMeasur
 ## 测试
 
 ```sh
-node --test tests/*.test.mjs            # 182 项 / 22 个文件：引擎三带/模板/工具/宿主/约束/事实/账本/preset/压力/截断续写/命令排队/客户端纯函数/设置/生命周期
+node --test tests/*.test.mjs            # 215 项 / 26 个文件：引擎三带/模板/Handoff 2.0/工具/宿主/约束/事实/账本/preset/压力/截断续写/命令与子命令/客户端纯函数+HUD/设置/生命周期/引擎隔离/窗口内工具结果减重
 node scripts/sync-presets.mjs --check   # preset 覆盖与当前 DSH 安装一致
+node scripts/sync-engine-isolated.mjs --check  # preset 引擎隔离副本与 lib 源文件一致
 npm run typecheck                       # 需先 npm install（typescript）：types/*.d.ts 消费者冒烟（TypeScript 5.9.3 验证）
-npm run preflight                       # 发布前自检（单测 + preset 漂移 + npm pack 干跑 + 图标 / README / 第三方许可检查）
+npm run preflight                       # 发布前自检（单测 + preset 漂移 + 隔离副本 + npm pack 干跑 + 图标 / README / 第三方许可检查）
 ```
 
-端到端验证摘要：① 独立 staging DSH_HOME（真实 provider、调小阈值、多步工具回合）确认自动换窗由 `rollover-template` 提交、`keepCurrentTurn` 保留当前 turn、多次换窗写账本且窗口号与锚点一致；② 主实例新会话直接执行官方 `/compact`：preset 的 engine-only 后端提交零模型摘要（`provider:"rollover-template"`、`model:"none"`、21 events / 12,474 tokens、锚点 `[longscroll rollover] Context window #2 opened.`），`engine-state.json`、`rollovers.jsonl` 与 UI 回执一致；③ 主实例 **Settings →「长卷 LongScroll」** 真机验证表单加载、保存并应用（经 `configEditor` 写入 profile 并热重载）、恢复默认配置、五个开关的「作用 / 影响」说明，以及关闭「启用长卷」后设置页仍可打开并重新开启（输入框白猫按钮随停用隐藏、恢复后重现）；④ 单测覆盖换窗提醒的 7 项具体内容与实时预算数字、`Latest user request` / `Last assistant reply` 摘录（截断、跳过非用户来源、强制脱敏）以及最坏模板计价；⑤ 1.6.0 staging（headless + 测试用 `webServer` 占位 + 真实 Agnes provider）验证截断后同轮续写：600-token 上限的 1200 字请求首段被截断，`agent.steer()` 续写完成（`continuation.truncatedContinues=1`），下一段正常结束后不再续写；⑥ 同 staging 极低阈值（0.004）下两个 `subagent` 会话被 host 引擎自动零模型换窗（窗口号至 #18），子代理消息来源为 `agent-message`；另一次 headless staging 通过测试用 Team 模式开启插件真实启用 Agent Teams：Lead 用 `team_task_create` 建任务、用 `subagent` 派 `teammate-one`、任务板显示 `owner: teammate-one`，该队友 Session 被 host 引擎自动换窗（账本记录 11 次 pressure 换窗），来源仍为 `agent-message`；⑦ 干净启动的 staging Web 1.6.0 经无头浏览器真机验证 Settings：7 个开关与新字段（`continueOnTruncation`、`inlineNotes`、`maxTruncatedContinues`、`thresholdTokens`、`routeThresholds`）渲染、保存新字段返回 200 并在热重载后保持、恢复默认返回 200 且字段复位；README 的 `screenshots/settings.png` 已更新为 1.6.0 面板（浅色主题，1620×1400）。主实例 1.5.0→1.6.0 的热更新实测遇到 HMR 模块混合限制（共享 `lib/config.js` 未刷新），已回滚保持 1.5.0 可用；1.6.0 需完整重启 DSH 后生效；⑧ headless staging 真机验证 `inlineNotes`：多轮会话写入 `ctx_notes` 后以低阈值触发换窗，`compaction/summary` 包含 `ctx_notes (current working notes, included verbatim):` 与笔记原句（笔记早于新用户消息时标注 STALE，但仍内联）；⑨ staging Web 真机验证忙碌排队：长任务运行中发送 `/longscroll`，页面与 `command/done` 均收到「⏳ 已排队…」，回合完成空闲后自动执行手动换窗，`rollovers.jsonl` 记录 `trigger:"manual"` 且 `compaction/start/end` 落账。
+端到端验证摘要（截至 1.7.0）：① 独立 staging DSH_HOME（真实 provider、调小阈值、多步工具回合）确认自动换窗由 `rollover-template` 提交、`keepCurrentTurn` 保留当前 turn、多次换窗写账本且窗口号与锚点一致；② 主实例新会话直接执行官方 `/compact`：preset engine-only 后端提交零模型摘要（`provider:"rollover-template"`、`model:"none"`、锚点 `[longscroll rollover] Context window #2 opened.`），`engine-state.json`、`rollovers.jsonl` 与 UI 回执一致；③ 主实例与干净 staging 的 Settings 表单加载、保存并应用（`configEditor` 写 profile + 热重载）、恢复默认、七个开关说明、停用后设置页仍可打开并重新开启均已真机验证；④ 单测覆盖 7 项提醒清单、真实用户请求/最后回复摘录（截断、跳过非用户来源、脱敏）与最坏模板计价；⑤ 1.6.0 headless staging 验证截断后同轮续写（600-token 上限的 1200 字请求首段被截断，`agent.steer()` 续写完成，`truncatedContinues=1`；正常结束后不再续写）与 `inlineNotes` 端到端（`compaction/summary` 含笔记原文，过时仍标注 STALE）；⑥ headless staging 极低阈值（0.004）下两个 `subagent` 会话被 host 引擎自动零模型换窗（窗口号到 #18），来源为 `agent-message`；另一次 headless staging 通过测试用 Team 模式插件真实启用 Agent Teams，`teammate-one` 会话被 host 引擎自动换窗（11 次 pressure 换窗）；⑦ staging Web 忙碌排队真机通过（长任务中发送 `/longscroll` → 页面与 `command/done` 收到「⏳ 已排队…」，空闲后执行手动换窗，`rollovers.jsonl` 记录 `trigger:"manual"`）；⑧ 1.7.0 干净 staging Web（`/tmp/ls-home3`，1.7.0 文件与真实 Chromium）实测：输入框白猫旁出现 HUD 胶囊（`1% #1 无笔记` → 换窗后 `1% #2 无笔记`），浮层显示压力带/上下文/阈值/笔记/自动换窗/累计换窗，且整块抬到输入卡片上方并与 HUD 边缘对齐；`/longscroll status|why|stats|notes|help` 子命令经浏览器真实提交，`command/run` 与 `command/done` 均为对应子命令；HUD 浮层「现在换窗」经 `commandUi` 装饰触发 `/longscroll`，4 轮会话归档 10 条 / ~1,591 tok，`compaction/summary` 锚点包含 `Handoff readiness: PARTIAL 3/7 — notes=absent; goal=yes; …` 与四个 `Ledger — …` 段、约束行和末尾 `ctx_notes` 指针；`rollovers.jsonl` 追加 `trigger:"manual"`、`windowNo:2`，HUD/`status`/`stats` 同步显示窗口 #2；⑨ 1.7.0 Settings 真机开启「自动换窗」→ POST `/dsh-longscroll/settings` 返回 200 `{ok:true,saved:true}` → 8 秒后刷新页面显示 `v1.7.0` 与「自动换窗：开」；`screenshots/button.png`（1588×276，含 HUD）与 `screenshots/settings.png`（1656×1608，v1.7.0 面板）已替换为新截图；⑩ HMR 隔离实测：在运行中的 staging 1.7.0 上把 host+isolated 的 `config.js` 默认 `maxNotesTokens` 改为 4123、版本改为 `1.7.1-hmrprobe`、追加 `index.js`/`engine.js` 注释并触发 profile patch 重载，Settings 返回 `version:"1.7.1-hmrprobe"`、`defaults.maxNotesTokens: 4123`（配置显式值仍 4000）、`engineMounted:true`，证明 host 共享模块在热重载中真正刷新；单测 `engine-isolation` 静态断言 host 与 preset 引擎模块图零交集。
+
+1.8.0 开发期验证（2026-12-18，干净 staging Web `/tmp/ls-home4`，真实 Chromium + `xiaomi-token-plan-cn / mimo-v2.6-flash`）：单次 `read` 工具调用读取 78,913 字节探针文件后，`tool/result seq 19`（52,481 字符）被 `compaction/prune seq 21` 影子化并替换为 `seq 22`（1,517 字符，`type: code · tool read`，首行含 `original seq 19` 与 `ctx_history read seqs=[19]`），原始事件未变且没有 `compaction/summary`；`engine-state.pruning` 记录 `passes=1, resultsPruned=1, charsRemoved=50,964, tokensSavedEstimate=12,741, lastEntries(19→22)`；减重后引擎复测 11,482 tokens，低于触发线 17,826，HUD 仍为 `1% #1 无笔记`、窗口未换。HUD 浮层与 `/longscroll status|stats` 显示「窗口内减重: 开 · 已减重 1 个工具结果 / 1 次 · 约 12,741 tokens 估算节省」；浏览器 `POST /dsh-longscroll/settings {patch:{pruneToolResultKeepRecent:3}}` 返回 200，热重载后 `GET` 返回 `keepRecent:3`、`pruneOn:true`、`version:"1.8.0"` 且 `pruning.enabled:true`。设置页可读性改版后在同一个 staging 上复测：页面渲染 22 个设置项、初始 0 个说明面板展开；22 个「?」按钮逐一点开/收起全部成功，`aria-expanded` 与 `aria-controls` 正确；通过真实数字输入框和「保存」按钮把 `pruneToolResultKeepRecent` 3→4→3，热重载后 `GET` 分别读到 4 与 3、prune 保持开启。`screenshots/button.png`（1588×276）、`screenshots/settings.png`（1656×1608，v1.8.0，22 项说明折叠）、`screenshots/hud-popover.png`（1440×1100，含减重读数）与 `screenshots/prune-settings.png`（1152×732，旧的长输出自动精简卡片，问号说明展开态）均为 1.8.0 真机截图；staging 为单次调用验证临时用 `pruneToolResultKeepRecent=0`，随后经设置接口保存为 3。
 
 ## 配置
 
@@ -217,12 +259,15 @@ npm run preflight                       # 发布前自检（单测 + preset 漂�
 | `keepCurrentTurn` | `true` | 自动压力换窗保留当前整个 turn；当前 turn 太大以致减后仍超阈值时回退基类零留尾 |
 | `pinnedConstraints` | `[]` | 固定规则数组（最多 8 条、每条 ≤240 字）：每次换窗都写进锚点并脱敏 |
 | `maxNotesTokens` | `4000` | `ctx_notes` / `new_context(notes)` 写入上限（≥100）；超限拒绝并提示合并 |
+| `pruneToolResults` | `false` | 窗口内工具结果减重开关（1.8.0，可选）；需 `auto: true` 且长卷引擎接管压缩。开启后在自动换窗触发线处先减重旧的大工具结果，再由引擎复测；默认关闭 |
+| `pruneToolResultMinChars` | `12000` | 单个工具结果达到多少字符（整数 ≥512）才进入减重候选；更小的输出不改 |
+| `pruneToolResultKeepRecent` | `3` | 始终保留最近多少个工具结果不动（0–20）；`isError` 结果与已减重结果同样不替换 |
 
 ## 工作原理
 
 上下文快满时不再「把旧对话压成摘要」，而是：把旧窗口整体**原封不动存档**（本来就有的会话持久化流，零新存储）→ 留 8192 token 缓冲让模型写交接笔记 → 开一张干净的新窗口，窗口里只放一段固定模板（「旧窗口已完整存档，当前状态在 ctx_notes，细节用 ctx_history 查」）。全程不调用一次摘要模型；旧内容无损、随时可精确回读。
 
-锚点按笔记实况生成：写过 `ctx_notes` → 指向笔记；从未写过 → 明确声明「本会话至今没有笔记」并指示用 `ctx_history`（以及已落盘的项目记忆）重建上下文。锚点另附具体机械内容（零模型调用、定长截断）：`Task:` 取最近会话标题，`Latest user request:` 取最新真实用户消息摘录（≤180 字；跳过 runtime-context / skill-catalog / compact-checkpoint 等非用户来源），`Last action:` 取最新内容事件首行，`Last assistant reply:` 取最后一条助手正文摘录（≤180 字）；这些行与其它自动表面一样强制脱敏，并纳入可用性探针的最坏模板计价。锚点同时声明「最新一条消息仍保留在本窗口」。1.2.0 起锚点再带上至多 3 条从归档用户消息中机械抽取的硬约束（`Constraints the user set…`，中英文指令词匹配、问句排除、每条 ≤120 字符、强制脱敏），并纳入最坏模板计价。1.3.0 起锚点还增加 `Pinned rules…`（配置固定规则，始终出现）与 `Recorded facts…`（笔记缺失/过时时从工具调用与结果里提取 files touched / commands run / last tool error）；自动压力换窗默认 `keepCurrentTurn`，只归档当前 turn 之前的表面节点。1.6.0 起打开 `inlineNotes` 时，锚点末尾再附上当前 `ctx_notes` 原文（受 `maxNotesTokens` 限制；可用性探针按 `inlineNotes + maxNotesTokens` 的最坏模板计价）。
+锚点按笔记实况生成：写过 `ctx_notes` → 指向笔记；从未写过 → 明确声明「本会话至今没有笔记」并指示用 `ctx_history`（以及已落盘的项目记忆）重建上下文。锚点另附具体机械内容（零模型调用、定长截断）：`Task:` 取最近会话标题，`Latest user request:` 取最新真实用户消息摘录（≤180 字；跳过 runtime-context / skill-catalog / compact-checkpoint 等非用户来源），`Last action:` 取最新内容事件首行，`Last assistant reply:` 取最后一条助手正文摘录（≤180 字）；这些行与其它自动表面一样强制脱敏，并纳入可用性探针的最坏模板计价。锚点同时声明「最新一条消息仍保留在本窗口」。1.2.0 起锚点再带上至多 3 条从归档用户消息中机械抽取的硬约束（`Constraints the user set…`，中英文指令词匹配、问句排除、每条 ≤120 字符、强制脱敏），并纳入最坏模板计价。1.3.0 起锚点还增加 `Pinned rules…`（配置固定规则，始终出现）与 `Recorded facts…`（笔记缺失/过时时从工具调用与结果里提取 files touched / commands run / last tool error）；自动压力换窗默认 `keepCurrentTurn`，只归档当前 turn 之前的表面节点。1.6.0 起打开 `inlineNotes` 时，锚点末尾再附上当前 `ctx_notes` 原文（受 `maxNotesTokens` 限制；可用性探针按 `inlineNotes + maxNotesTokens` 的最坏模板计价）。1.7.0 起锚点顶部固定写入 `Handoff readiness:` 确定性就绪度（笔记新鲜 2 分/过时 1 分、目标/最新请求/最后回复/下一步/机械事实各 1 分；READY 需笔记新鲜且 ≥5，≥3 为 PARTIAL，否则 WEAK），正文按四段账本（`Goal & constraints` / `Attempts & dead ends` / `State & files` / `Next step & open questions`）组织，并新增近期失败工具结果（最多 2 条首行、去重、与 `last tool error` 去重）与从最后回复抽取的显式「下一步/next/then/TODO」措辞；这些新行同样脱敏并计入最坏模板计价。
 
 窗口编号口径：handoff 头的 `Context window #N` 与会话内窗口序号一致（第一张窗口 = #1），`ctx_history list` 额外给出 `live window: #N`。
 
@@ -237,6 +282,49 @@ npm run preflight                       # 发布前自检（单测 + preset 漂�
 触发线是**预算方程**：`threshold = min(ratio × contextWindow, (contextWindow − completionReserve) − 8192, thresholdTokens 若 > 0)`。输出预留 `completionReserve` 取最近一次请求头里的 `max_tokens`，缺失时退回 adapter 的 `defaultMaxTokens`。`ratio` 依次取 `routeThresholds["provider/model"]` > `providerThresholds[provider]` > `thresholdRatio`；提醒与 `get_context_remaining` 读取同一结果。
 
 防抖（默认 100,000 tok）在小窗口上会被封顶为 `min(配置值, 可用墙 − 换窗后基数 − 缓冲)`，否则小窗口换完窗就永久锁死、只能等墙。
+
+### 上下文 HUD 与 `/longscroll` 诊断（1.7.0）
+
+状态路由 `GET /dsh-longscroll/state?sessionId=…` 在原有 `ok / engineMounted / windowNo / archivable` 之外附带 `hud` 视图（预算测量 + 笔记新鲜度 + 运行账本；HUD 数据源失败时字段省略，按钮可用性不受影响）。浏览器半在 `conversation.input.right` 槽位注册一个小胶囊（与白猫按钮同槽、同类样式）：进度条 + 已用百分比 + `#窗口号` + 笔记提示（`无笔记` / `笔记旧` / `笔记?`）；点开浮层显示压力带、已用/剩余、触发线/强制带、笔记状态、自动换窗/门禁/内联开关、累计换窗与最近跳过/被拒原因，并可点「现在换窗」。浮层以 `position: fixed` 抬到输入卡片上方，按视口裁剪位置；HUD 每 6 秒轮询，失败或不可用（`disabled` / 引擎未挂载 / 旧宿主无 `hud`）时隐藏。
+
+命令半新增只读子命令：`status`（当前读数）、`why`（带最近跳过/被拒原因的换窗解释）、`stats`（归档窗口/事件/token + 零模型摘要计数 + 笔记段数）、`notes`（状态 + 笔记正文）、`help`。DSH UI 只有在命令声明 `input` hint 时才会把带参数命令交给命令处理器，因此 `/longscroll` 注册了 `input.hint`；为保持裸 `/longscroll` 一次回车与白猫按钮一键执行，客户端通过 `commandUi.decorate({ name:'longscroll', ui:{ kind:'action', run } })` 把裸命令直接送到绑定会话的 `session.command('/longscroll')`；带参数的 `/longscroll status` 走宿主命令 claim 流程，一次回车即可执行。所有子命令只读，不触发换窗或状态写入（`help` 不带参数时直接返回用法）。
+
+### 窗口内工具结果减重（1.8.0，可选）
+
+`pruneToolResults: true`（默认 `false`）、`auto: true` 且长卷引擎接管压缩时，host 在 `agent/pre-step`、引擎测量之前运行减重管理器（`lib/prune.js`）。它从 `session.surface.nodes` 里选出候选 `tool/result`：最近 `pruneToolResultKeepRecent` 个结果、所有 `isError` 结果、已减重结果和小于 `pruneToolResultMinChars` 字符的结果跳过；其余按「旧 turn 优先、当前 turn 随后，同组字符数大者优先」尝试替换。只有上下文达到自动换窗触发线（`min(ratio×窗口, 可用墙−缓冲, thresholdTokens)`）时才运行，目标是把估算用量压到 `触发线 − min(fallbackBufferTokens, 触发线×0.2)` 以下，然后让引擎重新测量；若仍超线，引擎照常执行整窗换窗。
+
+每个替换遵循 DSH 真实的 `compaction/prune` 协议：先追加影子事件（`shadowedRange`、`shadowedSeqs`、`shadowedTokenCount`），再以 `surfaceOp: { op: 'replace', startSeq, endSeq }`、`sourceEventSeqs: [原 seq]` 追加新的 `tool/result`。原事件仍在持久会话流中，`ctx_history read seqs=[原 seq]` 可逐字取回；`ctx_history` 的 `archivedSeqs()` 同时纳入 prune 影子 seq，所以 `archivedOnly=true` 的检索不会因为减重而漏掉原文。替换文本以 `[longscroll] pruned tool output` 开头，带原 seq 与原字符数，并写明 `ctx_history read seqs=[N]`。
+
+摘要完全确定性、零模型调用：
+
+- **JSON**：输出键列表、错误/状态/消息/路径等优先键、标量值、数组长度与首项预览；不可解析为 JSON 的输出走其它类型。
+- **表格**：Markdown 管道表 / TSV / CSV，保留表头、列数、行数、前至多 5 行与尾部行，省略行计数；行内 `failed` 等进入错误/失败行优先集合。
+- **日志 / 测试 / 构建**：错误、失败、堆栈行与 `Test Files`、`Tests`、`passed/failed`、`error TS`、`npm ERR!`、`PASS/FAIL` 等摘要行优先保留，再附头尾样本；中间填充省略。
+- **代码 / 文件读取**：保留声明/符号骨架（function/class/interface/type/const/let/var/def/struct/impl/import/export 等，支持带行号前缀的读取输出）与头尾行；**泛文本**保留错误/失败行与头尾行。
+- 非 text 内容块（如图片）原样保留；摘要首行固定为恢复标记。错误/失败类行优先但受目标字符预算约束（原文 30%，1200–8000 字符；目标不小于原文或原文低于门槛时不做替换），极端巨量错误行会省略并显示计数。
+
+**Never-worse 门与回退**：只有原文字符数下降、`tokenMeter.estimateMessage` 估算 token 严格下降且至少节省 64 tokens 才追加替换；目标预算不小于原文字符数直接跳过。追加 `compaction/prune` 或替换事件抛错时只记 warning 并停手，不把错误抛进 step。替换会改写模型可见前缀，可能降低 prompt cache 命中——这是该能力默认关闭、并且在设置页「影响」中明确提示的原因。管理器异常也由 pre-step 兜底捕获，不影响引擎评估。
+
+### Handoff 2.0（1.7.0）
+
+- **四段账本**：所有换窗锚点（自动/手动/preset `/compact` 共用同一模板）按 `Goal & constraints` / `Attempts & dead ends` / `State & files` / `Next step & open questions` 四段输出；旧字段（`Task:`、`Latest user request:`、`Last action:`、`Last assistant reply:`、约束、固定规则、机械事实、`Handoff notes are STALE` 等）原样保留，因此 1.6.0 的测试与探针计价兼容。
+- **就绪度**：`Handoff readiness: LEVEL score/7 — notes=…; goal=…; latest-request=…; last-reply=…; next-step=…; constraints=N; failures=N.`，WEAK/PARTIAL/READY 由确定性评分得出；笔记缺失不会被伪装成 READY。
+- **死路与下一步**：`extractRecentFailures` 取最近最多 2 条失败的 `tool/result` 首行（去重、每条 ≤96 字；与机械事实里的 `last tool error` 不重复）；`deriveNextStep` 只认最后助手回复里显式提示词（下一步/接下来/然后/next/then/TODO 等）所在句并截到 ≤80 字，找不到就省略（不发明下一步）。两者都经过强制脱敏；最坏模板同步计入 2 条失败、下一步与就绪度行。
+- **提醒统一**：`BRIEFING`、分级提醒与 grace 提醒仍列 7 项笔记清单，并明确要求按四段账本组织笔记；锚点就绪度与四段标签与提醒共用 `lib/handoff.js` 的常量。
+- **零额外模型调用**：没有新增 LLM 调用；就绪度、死路、下一步都由持久事件确定性推导。
+
+### 窗口卡与 BM25 检索（1.7.0）
+
+`ctx_history list`（别名 `windows`）在每个窗口行下追加一个 `card:` 行：最新真实用户请求摘录、最多 4 个文件、最多 3 条命令、最后错误与失败工具数（由归档子集上的机械事实/失败抽取得到；单窗卡片为空则省略）。`ctx_history search` 支持关键词按空白分词（多词 AND），用本地 BM25（k1=1.2, b=0.75，按文档长度归一）排序并输出 `score`；过滤参数 `window`（1 起归档窗口号）、`tool`、`file`、`errors=true` 可自由组合，同时保留 `archivedOnly`（默认 true）、`limit`（1..200，总数完整统计）与既有输出格式。没有新增索引文件或持久化存储，每次从持久事件流派生。
+
+### HMR：preset 引擎隔离副本（1.7.0）
+
+1.6.0 及更早把 `lib/engine.js`（preset 压缩后端）与 host 插件放在同一个模块图里，两者共享 `config.js`/`rollover.js` 等本地模块；在这些文件更新时，preset Loader 条目仍引用旧模块 URL，Node ESM 不能替换被多处引用的模块，host 热重载因此停在 pending 或出现新旧混合。1.7.0 的修复：
+
+- `scripts/sync-engine-isolated.mjs` 将 preset 引擎的完整本地依赖闭包（engine/config/notes/rollover/budget/history/new-context/redact/constraints/facts/handoff/runtime）复制到 `lib/engine-isolated/`；包导出 `./engine` 指向 `lib/engine-isolated/engine.js`，副本内部只 import 同目录文件，host 模块（`lib/*.js`）不再被 preset 条目引用。
+- 副本与源文件的同步由 `npm run check-engine` / preflight 校验；`tests/engine-isolation.test.mjs` 静态展开两个入口的相对 import 图并断言交集为空（同时校验副本不向上引用 host 模块）。修改引擎闭包内源文件后运行 `npm run sync-engine`。
+- 计数的是 host 与 preset 的模块 URL 集合；全局进程桥 `runtime.js` 在两边各有一份模块实例，但都通过 `Symbol.for('dsh-longscroll.runtime.v1')` 访问同一个 `globalThis` 桥，因此遥测仍汇聚到同一份 `engine-state.json` 与 `rollovers.jsonl`。
+- 实测范围：1.7.0→1.7.1-hmrprobe 在运行中的 staging Web 完成 host 热重载验证（见上），1.8.0 又在独立 staging 与主实例（`/dsh`）实测从 1.6.0 直接热升级到 1.8.0（替换包文件并触发 profile HMR 后 host/客户端切到 v1.8.0、`engineMounted:true`）；第一次从 1.6.0 升级时运行中的旧 preset 引擎仍可能引用旧模块，建议在方便时重启一次 DSH 完成 preset 引擎首次切换，host 引擎与新界面已经可用。
 
 ### 零输出截断自愈
 
@@ -273,10 +361,12 @@ host 引擎的 `agent/pre-step` 监听会收到预设与进程内子代理会话
 
 ### 兼容性说明
 
-- **从 1.5.0 热更新到 1.6.0 需要重启 DSH**：实测配置热重载/文件热替换只刷新部分模块，preset 引擎共享的 `lib/config.js` 仍是旧版，导致新配置键保存被旧校验拒绝。全新启动/重启后 1.6.0 正常（staging Web 干净启动与 headless 实测均已验证）。升级后请重启一次 DSH；正常 npm 安装新版本也会在下一次启动生效。
+- **从 1.6.0 升级到 1.7.0 建议重启一次 DSH**：运行中的 1.6.0 preset 引擎仍引用旧的共享模块，首次切换可能需要完整重启；1.7.0 起 host 与 preset 引擎模块图完全分离（`lib/engine-isolated/`），运行中 1.7.0→1.7.1-hmrprobe 的 host 热重载实测已通过（版本与共享默认值同时刷新）。正常 npm 安装新版本也会在下一次启动生效。
+- **1.8.0 升级**：三个新键全部可选，`pruneToolResults` 默认 `false`，不开启时行为与 1.7.0 一致。1.8.0 已在独立 staging（1.6.0→1.8.0）与主实例（`/dsh`，1.6.0→1.8.0）验证运行中热升级：替换 1.8.0 插件包并触发 `cordis.patch.yml` 的 HMR 后，host `engine-state.version=1.8.0`、`engineMounted=true`，独立 staging 的前端设置页同时切到 v1.8.0（22 项/22 个「?」/0 展开）。主实例当前未重启，旧 preset 引擎实例可能保留 1.6 代码，建议方便时完整重启一次完成 preset 首次切换；这不影响新设置页、HUD 与 host 侧减重/换窗。正常 npm 安装新版本也会在下一次启动生效。
+- **`npm run check-engine` / preflight 会校验隔离副本漂移**：修改 `lib/engine.js` 或上述 12 个引擎闭包源文件后必须运行 `npm run sync-engine`；`lib/engine-isolated/` 随包发布，不能手改。
 - **单槽优先**：`compaction` 服务是单槽，本插件安装后默认接管，要求在 profile bundles / 插入顺序里位于其它压缩引擎之前。
 - **版本要求 dsh >= 0.3.0-rc.2**：依赖 `Session.snapshotEvents()` 与当前 cordis 严格 `inject` 规则；宿主不提供相应 API 时点名报错，绝不静默失忆。
-- **与第三方 toolResultPruner 隔离**：引擎运行在 `ctx.isolate('toolResultPruner')` 子上下文上，永不咨询该服务。
+- **与第三方 toolResultPruner 隔离**：引擎运行在 `ctx.isolate('toolResultPruner')` 子上下文上，永不咨询该服务。1.8.0 的窗口内减重由 host 的 `lib/prune.js` 自主完成，直接遵循 `compaction/prune` 事件协议，不依赖外部 pruner 服务。
 - **换窗请求不被静默吞掉**：`new_context` 只在换窗真正提交时消费；被拒或报错时请求保留、逐步骤重试，原因写入 `lastRolloverRefusedAt` / `lastRolloverRefusedReason`。
 - **宿主 token-meter 容错脚本**：`node scripts/patch-token-meter.mjs` 幂等修复 meter 重放抛错（自动备份 + 语法校验），每次升级 dsh 后按需重跑；脚本兼容 0.2 / 0.3 的 meter 文件布局。
 - **数据目录**：笔记与探针写在 `<dsh home>/dsh-longscroll/`；如想沿用其它位置的既有笔记，在配置里设 `notesDir` 即可。
@@ -295,8 +385,12 @@ host 引擎的 `agent/pre-step` 监听会收到预设与进程内子代理会话
 | 零输出截断自愈 | ✅ 先换窗再续跑 | 无 | 无 |
 | 被输出上限截断且已有正文 | ✅ 可选同轮续写（1.6.0，`continueOnTruncation`） | 无 | 无 |
 | 换窗时把当前笔记原文一起交接 | ✅ 可选 `inlineNotes`（1.6.0） | 无 | 无 |
-| 人工入口 | `/longscroll` + 输入框按钮 | `/compact` | `/compact` |
-| 观测面 | engine-state.json + 逐会话账本 | 宿主日志 | 无 |
+| 上下文 HUD + 一键换窗浮层 | ✅ 输入框水位胶囊/原因浮层（1.7.0） | 无 | 无 |
+| 窗口内大工具结果结构减重（可选） | ✅ 旧结果→结构摘要 + 原 seq 回查（1.8.0，默认关闭） | 固定头尾裁剪（可选 pruner 服务） | 无 |
+| 交接就绪度 + 四段账本 + 死路/下一步 | ✅ Handoff 2.0（1.7.0） | 无 | 无 |
+| 窗口卡 + BM25 排序/条件过滤检索 | ✅ `ctx_history`（1.7.0） | 无 | 无 |
+| 人工入口 | `/longscroll` + 状态/原因/统计诊断 + 输入框按钮/HUD | `/compact` | `/compact` |
+| 观测面 | engine-state.json + 逐会话账本 + HUD/命令 | 宿主日志 | 无 |
 
 ## 常见问题 FAQ
 
@@ -310,13 +404,16 @@ host 引擎的 `agent/pre-step` 监听会收到预设与进程内子代理会话
 不会。旧窗口全量进入本地持久流，`ctx_history list` 看区间、`ctx_history read` 按 seq 逐字回读、`ctx_history search` 全文检索。
 
 **装了这个插件还需要配置什么吗？**
-不需要。所有键可选、默认即上线行为。
+不需要。所有键可选、默认即上线行为。窗口内工具结果减重（`pruneToolResults`）默认关闭；想尝试时在 Settings →「长卷 LongScroll」→「旧的长输出自动精简」打开即可。
 
 **模型写到一半被输出上限截断，会自动接着写吗？**
 默认不会（保持宿主行为，停在半截内容）。打开 `continueOnTruncation: true`（并保持 `auto: true`）后，长卷会在 `turn-stopping` 用 `agent.steer()` 注入一条同轮续写提示；单轮最多 `maxTruncatedContinues` 次（默认 2），连续 2 次没有流式产出就停手，用户中止/已有排队输入/零输出回合/子代理不接管。它会额外消耗模型请求与 token，所以默认关闭。
 
 **`maxToolOutputTokens` 是限制工具输出的吗？**
-不是。它是 `ctx_notes` / `ctx_history` **单次读取**的估算 token 上限（≥256，默认 8192）；工具原生日志、归档内容都不会在落盘或回查时被截断。1.5.0 README 曾把它写成「单次工具输出截断上限」，1.6.0 已更正。窗口内的工具结果折叠是另一个独立能力，本版本未实现。
+不是。它是 `ctx_notes` / `ctx_history` **单次读取**的估算 token 上限（≥256，默认 8192）；工具原生日志、归档内容都不会在落盘或回查时被截断。1.5.0 README 曾把它写成「单次工具输出截断上限」，1.6.0 已更正。窗口内的工具结果减重是另一个独立能力：1.8.0 起由 `pruneToolResults`（默认关闭）控制，见上文「窗口内工具结果减重」。
+
+**窗口内工具结果减重会丢内容吗？什么时候生效？**
+不会丢原始内容：它只替换模型可见的 `tool/result` 表面，原事件仍在会话流里，`ctx_history read seqs=[原 seq]` 可逐字取回，`ctx_history search archivedOnly=true` 也能检索到被替换下来的原文。只在 `pruneToolResults: true`、`auto: true`、长卷引擎接管压缩且上下文达到自动换窗触发线时运行；最近 N 个结果（默认 3）、所有 `isError` 结果和小输出不动；每个替换必须字符数与估算 token 双降且至少省 64 tokens。它会改写前缀、可能降低 prompt cache 命中，所以默认关闭。
 
 **和官方 compaction 冲突吗？**
 顶层 `compaction-basic` 由 Web profile 禁用；各 Agent preset 隔离的压缩组由随包附带的 `presets/longscroll.patch.yml` 换成 `dsh-longscroll/engine`（engine-only、auto:false），自动换窗统一走 host 引擎；覆盖是否到位可在 `engine-state.json` 的 `functioning.foreignCompactions` 看到。

@@ -1,0 +1,47 @@
+# Publish dsh-longscroll to npm via Trusted Publishing (OIDC).
+#
+# One-time setup on npmjs.com (package Settings → Trusted Publishing):
+#   Publisher: GitHub Actions
+#   Repository: zmm863-commits/dsh-longscroll
+#   Workflow:   publish.yml
+#   Environment: leave empty (or add the same environment to this job)
+# Requires npm CLI >= 11.5.1 on the runner (Node 24 ships a compatible npm).
+# No NPM_TOKEN secret is needed; the job exchanges a short-lived OIDC token.
+#
+# The release is triggered by pushing a version tag, e.g.:
+#   git tag -a v1.7.0 -m "dsh-longscroll 1.7.0" && git push origin v1.7.0
+name: Publish to npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js (npm >= 11.5.1 for OIDC)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify tag matches package.json and generated copies
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version (expected $expected)" >&2
+            exit 1
+          fi
+          node scripts/sync-engine-isolated.mjs --check
+
+      - name: Publish (Trusted Publishing + provenance)
+        run: npm publish --provenance --access public

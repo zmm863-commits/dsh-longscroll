@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ManualCompactionError } from '@deepseek-ai/dsh-compaction'
-import { executeLongscroll, expectedFailure, registerLongscrollCommand } from '../lib/command.js'
+import { USAGE, executeLongscroll, expectedFailure, parseLongscrollInput, registerLongscrollCommand } from '../lib/command.js'
+import { buildHudView } from '../lib/hud.js'
 
 const base = Date.UTC(2026, 11, 15, 10, 0, 0)
 const summary = { type: 'compaction/summary', data: { summary: [{ type: 'text', text: '[longscroll rollover] Context window #2 opened.' }] } }
@@ -30,7 +31,8 @@ function invocation(overrides = {}) {
 
 test('executeLongscroll returns usage for extra input', async () => {
   const out = await executeLongscroll(deps(), invocation({ rawInput: ' now' }))
-  assert.deepEqual(out, { kind: 'error', text: '用法：/longscroll（无需参数）' })
+  assert.deepEqual(out, { kind: 'error', text: USAGE })
+  assert.ok(USAGE.includes('status'))
 })
 
 test('executeLongscroll fails loudly when the slot is held', async () => {
@@ -176,6 +178,8 @@ test('registerLongscrollCommand runs a queued busy request once the agent become
     queueNote: '已排队：当前任务结束后自动换窗。',
   })
   assert.ok(command, 'command must be registered')
+  assert.equal(typeof command.input?.hint, 'string')
+  assert.ok(command.input.hint.includes('status'))
   const out = await command.handler({
     rawInput: '',
     agent,
@@ -196,4 +200,74 @@ test('registerLongscrollCommand runs a queued busy request once the agent become
     if (typeof dispose === 'function')
       await dispose()
   }
+})
+
+test('parseLongscrollInput separates rollover, diagnostics, help and unknown input', () => {
+  assert.deepEqual(parseLongscrollInput(''), { action: 'rollover' })
+  assert.deepEqual(parseLongscrollInput('   '), { action: 'rollover' })
+  for (const action of ['status', 'why', 'stats', 'notes', 'help'])
+    assert.deepEqual(parseLongscrollInput(' ' + action + ' '), { action })
+  assert.deepEqual(parseLongscrollInput('?'), { action: 'help' })
+  assert.deepEqual(parseLongscrollInput('--help'), { action: 'help' })
+  assert.deepEqual(parseLongscrollInput('status extra'), { action: 'error' })
+  assert.deepEqual(parseLongscrollInput('now'), { action: 'error' })
+})
+
+test('executeLongscroll diagnostics render HUD status/why/stats/notes and never call compactNow', async () => {
+  let compactCalls = 0
+  const view = buildHudView({
+    version: '1.7.0', provider: 'p', model: 'm', windowNo: 3, usedTokens: 52000, contextWindow: 100000,
+    remainingTokens: 48000, thresholdTokens: 50000, forceAt: 58192, thresholdRatio: 0.75,
+    notes: { present: true, stale: true, eventsAfter: 4, lastWrittenAt: '2026-12-18T00:30:00.000Z' },
+    rollover: { count: 2, lastAt: '2026-12-18T01:00:00.000Z', lastTrigger: 'pressure' },
+    lastSkip: { reason: 'awaiting ctx_notes (requireNotes)', at: '2026-12-18T01:10:00.000Z' },
+    auto: true, requireNotes: true, engineMounted: true, archivable: true,
+  })
+  const d = deps({
+    engine: { compactNow: async () => { compactCalls += 1; return result } },
+    getHudView: async () => view,
+    getHistorySummary: async () => ({ windowsCount: 2, archivedEvents: 9, archivedTokens: 4321, notesSegments: 2, notesTokens: 220 }),
+    getNotesDisplay: async () => ({ text: 'ctx_notes · 2 段\n\n## notes 1 ...' }),
+  })
+  const status = await executeLongscroll(d, invocation({ rawInput: 'status' }))
+  assert.equal(status.kind, 'success')
+  assert.ok(status.text.includes('长卷 LongScroll 状态（v1.7.0）'))
+  assert.ok(status.text.includes('窗口 #3'))
+  assert.ok(status.text.includes('52,000 / 100,000'))
+  assert.ok(status.text.includes('收尾带'))
+  assert.ok(status.text.includes('过时'))
+  const why = await executeLongscroll(d, invocation({ rawInput: 'why' }))
+  assert.equal(why.kind, 'success')
+  assert.ok(why.text.includes('为什么现在换/不换窗'))
+  assert.ok(why.text.includes('收尾带'))
+  assert.ok(why.text.includes('awaiting ctx_notes'))
+  assert.ok(why.text.includes('requireNotes'))
+  const stats = await executeLongscroll(d, invocation({ rawInput: 'stats' }))
+  assert.equal(stats.kind, 'success')
+  assert.ok(stats.text.includes('已归档窗口: 2 个'))
+  assert.ok(stats.text.includes('归档事件 9 条'))
+  assert.ok(stats.text.includes('~4,321 tokens'))
+  assert.ok(stats.text.includes('2 次'))
+  assert.ok(stats.text.includes('摘要模型调用: 0 次'))
+  assert.ok(stats.text.includes('当前笔记: 2 段'))
+  const notes = await executeLongscroll(d, invocation({ rawInput: 'notes' }))
+  assert.deepEqual(notes, { kind: 'success', text: 'ctx_notes · 2 段\n\n## notes 1 ...' })
+  const help = await executeLongscroll(d, invocation({ rawInput: 'help' }))
+  assert.deepEqual(help, { kind: 'success', text: USAGE })
+  assert.equal(compactCalls, 0)
+})
+
+test('executeLongscroll diagnostics fail cleanly when the view is unavailable or throws', async () => {
+  const missing = await executeLongscroll(deps(), invocation({ rawInput: 'status' }))
+  assert.equal(missing.kind, 'error')
+  assert.ok(missing.text.includes('诊断视图不可用'))
+  const throwing = await executeLongscroll(deps({ getHudView: async () => { throw new Error('meter exploded') } }), invocation({ rawInput: 'why' }))
+  assert.equal(throwing.kind, 'error')
+  assert.ok(throwing.text.includes('meter exploded'))
+  const empty = await executeLongscroll(deps({ getHudView: async () => null }), invocation({ rawInput: 'stats' }))
+  assert.equal(empty.kind, 'error')
+  assert.ok(empty.text.includes('预算测量失败'))
+  const noNotes = await executeLongscroll(deps(), invocation({ rawInput: 'notes' }))
+  assert.equal(noNotes.kind, 'error')
+  assert.ok(noNotes.text.includes('笔记诊断入口'))
 })

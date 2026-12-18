@@ -12,7 +12,7 @@ const { __resetRuntimeBridgeForTests, emitRuntime } = await import('../lib/runti
 
 const base = Date.UTC(2026, 11, 15, 10, 0, 0)
 
-function makeHost({ agents = new Map(), measure = { totalTokens: 100, nodes: [] } } = {}) {
+function makeHost({ agents = new Map(), measure = { totalTokens: 100, nodes: [] }, estimateMessage = undefined } = {}) {
   const logs = []
   const tools = []
   const commands = []
@@ -27,8 +27,8 @@ function makeHost({ agents = new Map(), measure = { totalTokens: 100, nodes: [] 
     debug: (m) => logs.push(['debug', m]),
   }
   const tokenMeter = {
-    measure: () => ({ totalTokens: measure.totalTokens, baseline: { kind: 'fake' }, nodes: measure.nodes }),
-    estimateMessage: () => 60,
+    measure: () => (typeof measure === 'function' ? measure() : { totalTokens: measure.totalTokens, baseline: { kind: 'fake' }, nodes: measure.nodes }),
+    estimateMessage: (message) => (typeof estimateMessage === 'function' ? estimateMessage(message) : 60),
   }
   const llm = {
     resolveModelInfo: async (provider, model, signal) => ({ context: { contextWindow: 10000 }, defaultMaxTokens: 100, provider, model, signal }),
@@ -243,6 +243,88 @@ test('pre-step pressure evaluation records a skip in engine-state', async () => 
   const ledger = state.functioning.sessions['sess-pressure-1']
   assert.equal(ledger.totalTokens, 50)
   assert.equal(ledger.skipReason, 'below threshold')
+})
+
+test('pre-step prunes oversized old tool results before the engine measures, so the rollover is avoided', async () => {
+  const big = Array.from({ length: 160 }, (_, i) => `old output line ${i} ${'x'.repeat(80)}`).join('\n')
+  let seq = 0
+  const events = []
+  const surface = []
+  const bySeq = new Map()
+  function addResult(turn, text) {
+    const event = {
+      seq: seq++,
+      type: 'tool/result',
+      time: base + seq * 1000,
+      data: { turn, message: { role: 'tool', isError: false, content: [{ type: 'text', text }], source: { callId: `c-${seq}` } } },
+    }
+    events.push(event)
+    bySeq.set(event.seq, event)
+    surface.push(event.seq)
+  }
+  addResult(1, big)
+  addResult(2, 'recent small result')
+  const session = {
+    id: 'sess-prune-1',
+    snapshotEvents: () => events.slice(),
+    eventAt: (target) => bySeq.get(target),
+    deriveEventMessage: (event) => event.data.message,
+    surface: { nodes: surface },
+    requestHeader: () => ({ config: { provider: 'p', model: 'm', maxTokens: 100 } }),
+    append(type, data, meta) {
+      const event = { seq: seq++, type, time: base + seq * 1000, data }
+      events.push(event)
+      bySeq.set(event.seq, event)
+      if (type === 'tool/result' && meta?.surfaceOp?.op === 'replace') {
+        const index = surface.indexOf(meta.surfaceOp.startSeq)
+        if (index >= 0) surface[index] = event.seq
+      }
+      return event
+    },
+  }
+  const agent = { session, options: { provider: 'p', model: 'm', maxTokens: 100 } }
+  const host = makeHost({
+    agents: new Map([['sess-prune-1', agent]]),
+    measure: () => ({ totalTokens: events.some((event) => event.type === 'compaction/prune') ? 4200 : 5200, baseline: { kind: 'fake' }, nodes: [] }),
+    estimateMessage: (message) => Math.ceil((Array.isArray(message?.content) ? message.content.map((block) => block.text ?? '').join('') : '').length / 4),
+  })
+  apply(host.ctx, {
+    auto: true,
+    pruneToolResults: true,
+    pruneToolResultMinChars: 512,
+    pruneToolResultKeepRecent: 1,
+    thresholdRatio: 0.5,
+    fallbackBufferTokens: 512,
+    minAddedTokens: 0,
+  })
+  const preStep = host.handlers['agent/pre-step']
+  let nextCalled = false
+  await preStep({ agent, signal: new AbortController().signal }, () => { nextCalled = true })
+  assert.equal(nextCalled, true)
+  const prunes = events.filter((event) => event.type === 'compaction/prune')
+  assert.equal(prunes.length, 1)
+  assert.deepEqual(prunes[0].data.shadowedSeqs, [0])
+  const replacements = events.filter((event) => event.type === 'tool/result' && event.seq > 1)
+  assert.equal(replacements.length, 1)
+  const replacementText = replacements[0].data.message.content[0].text
+  assert.ok(replacementText.startsWith('[longscroll] pruned tool output'))
+  assert.ok(replacementText.includes('ctx_history read seqs=[0]'))
+  // The original event is untouched, and the newest tool result was not replaced.
+  assert.equal(events[0].data.message.content[0].text, big)
+  assert.equal(events.filter((event) => event.type === 'compaction/summary').length, 0)
+  const state = JSON.parse(await readFile(join(HOME, 'dsh-longscroll', 'engine-state.json'), 'utf8'))
+  assert.equal(state.pruning.configured, true)
+  assert.equal(state.pruning.enabled, true)
+  assert.equal(state.pruning.passes, 1)
+  assert.equal(state.pruning.resultsPruned, 1)
+  assert.ok(state.pruning.tokensSavedEstimate > 0)
+  assert.equal(state.pruning.lastSessionId, 'sess-prune-1')
+  assert.equal(state.rolloverCount, 0, 'engine re-measured below the threshold after pruning and did not roll over')
+  // Below-threshold measurements skip before onEvaluate (same semantics as the
+  // existing pressure test); the skip probe proves the engine re-measured after pruning.
+  assert.equal(state.functioning.evaluations, 0)
+  assert.equal(state.functioning.lastSkipReason, 'below threshold')
+  assert.equal(state.functioning.lastSkipMeasure.totalTokens, 4200)
 })
 
 test('cleanup disposers are registered for every effect', () => {

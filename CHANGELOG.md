@@ -1,5 +1,66 @@
 # 更新日志
 
+## 1.8.0 — 2026-12-18（窗口内工具结果结构减重，可选）
+
+### 窗口内工具结果减重
+
+- 新增 `lib/prune.js` 与三个配置键：`pruneToolResults`（默认 `false`，需同时 `auto: true` 且长卷引擎接管压缩）、`pruneToolResultMinChars`（默认 `12000`，整数 ≥512）、`pruneToolResultKeepRecent`（默认 `3`，0–20）。默认关闭，行为与 1.7.0 一致。
+- 在 `agent/pre-step`、换窗引擎测量之前运行：上下文达到自动换窗触发线时，先尝试把当前表面上的旧大工具结果替换为结构化摘要，再让引擎复测；若已低于触发线则不整窗换窗，若仍超线则引擎照常换窗。减重目标 = 触发线 − `min(fallbackBufferTokens, 触发线×0.2)`；存在 `pending new_context` 时跳过减重。
+- 只改模型可见表面：采用 DSH 公开的 `compaction/prune` 影子事件协议（`shadowedRange` / `shadowedSeqs` / `shadowedTokenCount`）与 `tool/result` 替换的 `surfaceOp: { op: 'replace', startSeq, endSeq }`、`sourceEventSeqs: [原 seq]`；原始事件留在持久会话流，替换块保留非 text 块。`ctx_history` 的 `archivedSeqs()` 纳入 prune 影子 seq，因此 `archivedOnly` 搜索仍能命中被替换下来的原文；`ctx_history read seqs=[原 seq]` 逐字可取。替换首行固定标记 `[longscroll] pruned tool output`，带 `original seq N` 与原字符数，并给出 `ctx_history read seqs=[N]` 恢复方式。
+- 结构化摘要（零模型、确定性）：JSON（顶层键/值、错误键优先、数组长度与首项预览）、表格（管道/TSV/CSV 的表头、首 5 行、尾部行、省略计数）、日志/测试（错误/失败/堆栈行、测试/构建摘要行、头尾行）、代码（声明/符号骨架 + 头尾，支持行号前缀输出）、泛文本（错误/失败行 + 头尾）。错误/失败类行优先纳入，但受目标字符预算约束并显示省略计数；摘要块按类型保留在目标字符上限内（原文 30%，1200–8000 字符）。
+- 候选与安全门：保留最近 N 个工具结果；所有 `isError` 结果、已减重结果、小于字符阈值的输出不替换；旧 turn 优先于当前 turn，同组按字符数从大到小、再按 seq 升序。目标预算 ≥ 原文字符数时直接跳过；替换必须字符数下降且 `tokenMeter.estimateMessage` 估算 token 严格下降、至少节省 64 tokens；追加失败只记 warning 并停止本次循环，不破坏 step。
+- 设置页新增「旧的长输出自动精简」卡片（`pruneToolResults` 开关 + 最小字符阈值 + 保留最近工具结果数；说明默认折叠在标题旁「?」里）；开关总数由 7 增至 8。`settingsDefaults`、`SETTINGS_EDITABLE_KEYS`、`publicSettingsConfig`、客户端草稿/patch 构造与类型声明同步更新。
+- 遥测与诊断：`engine-state.json` 新增顶层 `pruneToolResults` / `pruneToolResultMinChars` / `pruneToolResultKeepRecent` 与 `pruning`（`enabled / configured / passes / resultsPruned / charsRemoved / tokensSavedEstimate / lastAt / lastSessionId / lastMode / lastTrigger / lastWindowNo / lastMeasuredSavings / lastEntries`）；HUD 视图与客户端浮层新增「窗口内减重」行；`/longscroll status`、`/longscroll stats` 与 `get_context_remaining` 新增同口径读数。
+- 单测：新增 `tests/prune.test.mjs`（10 项：marker/预算、JSON、日志、表格/代码、泛文本与边界、候选优先级、管理器协议/遥测、跳过条件、Never-worse 与追加失败、旧/当前 turn 与目标）；`tests/host.test.mjs` 增加 pre-step 先减重后引擎复测跳过的集成用例；`tests/history.test.mjs` 增加 prune 影子 seq 的 archivedOnly/read 用例；config/settings/client 覆盖新键与 HUD 行；`tests/client.test.mjs` 增加设置说明折叠与白话覆盖测试。全量 **215 项 / 26 个文件**通过。
+- 版本升至 1.8.0；新增 `screenshots/hud-popover.png`（1440×1100，HUD 浮层含减重读数），并替换 `screenshots/button.png`（1588×276）、`screenshots/settings.png`（1656×1608，v1.8.0，22 项说明折叠）、`screenshots/prune-settings.png`（1152×732，旧的长输出自动精简卡片，问号说明展开态）为真实 staging 1.8.0 截图；`screenshots.json` 同步。
+
+### 设置页说明折叠与白话化（1.8.0 同日追加）
+
+- 全部 22 个设置项的说明（8 个开关 + 14 个数值/文本/规则项）不再直接平铺，改为标题旁的小「?」按钮点开才显示；`SettingsRow` 默认全部折叠，单个设置项独立开合，按钮带 `aria-label` / `aria-expanded` / `aria-controls` 与键盘 focus 状态。
+- 说明统一按小白口径重写：开关标题改为「换窗时保留正在聊的这一轮」「空白回复时自动继续」「写一半断了自动接着写」「换窗前先写好笔记」「换窗时直接带上笔记」「旧的长输出自动精简」等；说明面板固定三段「这是做什么的 / 关掉会怎样 / 怎么调」（输入项为「这是做什么的 / 怎么调」）；去掉 `agent.steer()`、`max-tokens`、`ctx_notes`、`prompt cache`、`turn-stopping` 等内部术语，统一用“工作笔记、查旧记录、开新窗口、聊天快满”等日常说法。
+- 页面其余文案同步白话化：标题副文案、状态 chip（「长卷：正常 / 已停用 / 被占用」）、停用提示、保存/恢复默认按钮与成功提示、保存区脚注；`thresholdRatio` 旁新增百分比读数（如 0.75 → 75%、0.017 → 1.7%）；设置行改为标签在左、控件在右单行对齐，不再把开关挤到下一行。
+- 校验提示更易懂：`providerThresholds` / `routeThresholds` 的解析错误改用「按服务商 / 按具体模型单独设时机」+ 格式示例；数字输入错误取白话标签。客户端导出 `SETTINGS_HELP`、`formatRatioPercent`，`types/client.d.ts` 增加 `LongscrollSettingHelp` 类型；无配置键、默认值或持久化格式变化。
+
+### 真机验证（干净 staging 1.8.0，`/tmp/ls-home4`）
+
+- 真实 Chromium + provider `xiaomi-token-plan-cn / mimo-v2.6-flash`，staging 配置 `thresholdRatio 0.017 / minAddedTokens 0 / fallbackBufferTokens 1000 / pruneToolResults true / pruneToolResultMinChars 12000 / pruneToolResultKeepRecent 0`（最后经设置接口改回 3）。单次 `read` 工具调用读取 78,913 字节探针文件：`tool/result seq 19`（52,481 字符）→ `compaction/prune seq 21`（`shadowedSeqs [19]`、`shadowedTokenCount 13,129`）→ 替换 `tool/result seq 22`（1,517 字符，`type: code · tool read`，带原 seq/恢复说明与声明骨架/错误行/头尾结构）；原事件文本未变，无 `compaction/summary`。
+- `engine-state.json` 备份显示 `pruning.enabled=true`、`configured=true`、`passes=1`、`resultsPruned=1`、`charsRemoved=50964`、`tokensSavedEstimate=12741`、`lastWindowNo=1`、`lastMode=pressure`、`lastEntries=[{originalSeq:19,replacementSeq:22,charsBefore:52481,charsAfter:1517,savedTokens:12741,kind:'code'}]`；引擎复测 11,482 tokens 低于触发线 17,826，窗口保持 #1，未换窗。HUD 浮层显示「窗口内减重 开 · 已减重 1 个结果 · 约 12,741 tok（估算） · 最近…」；`/longscroll stats|status` 显示相同口径的减重统计与 `v1.8.0`。
+- 浏览器 `POST /dsh-longscroll/settings {patch:{pruneToolResultKeepRecent:3}}` 返回 200；等待热重载后 `GET` 返回 `keepRecent:3`、`pruneOn:true`、`version:"1.8.0"`、`pruning.enabled:true`；重新打开设置卡片确认开关开 / 12000 / 3 并截图。
+- 设置页可读性改版后（同一 staging，真实 Chromium）：初始渲染 22 个设置项 / 22 个「?」按钮 / 0 个展开面板；22 个按钮逐一点开-收起全部通过，`aria-expanded` 与 `aria-controls` 正确；「空白回复时自动继续」面板内容为「这是做什么的…／关掉会怎样…」；通过页面数字输入框与「保存」按钮把 `pruneToolResultKeepRecent` 3→4→3，热重载后 `GET` 分别读到 4 与 3、`pruneToolResults` 保持 true；重截 `settings.png`（1656×1608）与 `prune-settings.png`（1152×732，问号展开态）。
+- 运行中热升级：在独立 staging（`/tmp/ls-home5`，1.6.0 包 + 干净 env）验证「替换 1.8.0 包 + 有效 YAML 注释触发 profile HMR」后，settings/engine-state 从 1.6.0 切到 1.8.0、`engineMounted:true`、默认 `pruneToolResults:false`，浏览器设置页 22 项/22 个「?」/0 展开；随后主实例（`/dsh/profiles/web`，PID1 保持运行）按同一方式从 1.6.0 热升级到 1.8.0，`engine-state.version=1.8.0`、`engineMounted:true`、`plugin_manager` 显示 `include:dsh-longscroll` active。未重启主进程；旧 preset 引擎实例仍可能保留 1.6 模块，建议下一次完整重启刷新一次（不影响新设置页、HUD 与 host 侧换窗/减重）。备份：`/tmp/backup-main-longscroll-1.8.0-upgrade-20261218-1428`。
+
+## 1.7.0 — 2026-12-18（HUD、Handoff 2.0、窗口卡/检索与 HMR 隔离）
+
+### 上下文 HUD 与诊断命令
+
+- 输入框 `conversation.input.right` 槽位新增上下文 HUD 胶囊（白猫按钮旁）：进度条 + 已用百分比 + `#窗口号` + 笔记状态（`无笔记` / `笔记旧` / `笔记?`）；点开浮层显示压力带、已用/剩余、触发线/强制带、笔记新鲜度、自动换窗/`requireNotes`/`inlineNotes` 开关、累计换窗与最近一次评估跳过/被拒原因，并可直接「现在换窗」。浮层抬高到输入卡片上方、按视口定位；轮询失败/停用/引擎未挂载/旧宿主无 `hud` 时自动隐藏。
+- 状态路由 `GET /dsh-longscroll/state` 新增 `hud` 字段（预算 + 笔记新鲜度 + 运行账本；`getHud` 失败即省略，不影响原有 `windowNo`/`archivable`/按钮可用性）。
+- `/longscroll` 新增只读子命令：`status`、`why`、`stats`、`notes`、`help`；不带参数仍立即换窗。命令注册声明 `input.hint` 让 DSH 路由带参数子命令；客户端注册 `commandUi` bare-command 装饰，保持裸 `/longscroll` 一次回车与白猫按钮/「现在换窗」一键执行（staging 真机验证命令 `command/run` 参数与回执）。
+- `get_context_remaining` 增加 `pressure band:` 行（已用、距触发线/强制带 token 数）。
+
+### Handoff 2.0
+
+- 换窗锚点固定为四段账本：`Goal & constraints` / `Attempts & dead ends` / `State & files` / `Next step & open questions`；既有字段与 STALE 警示保留原格式。
+- 顶部新增确定性 `Handoff readiness: LEVEL score/7 — notes=…; goal=…; latest-request=…; last-reply=…; next-step=…; constraints=N; failures=N.`（READY 需笔记新鲜且 ≥5 分，≥3 PARTIAL，否则 WEAK；笔记缺失不会伪造 READY）。
+- 新增 `lib/handoff.js`：`extractRecentFailures`（最近最多 2 条失败 `tool/result` 首行、去重、≤96 字、与机械事实的 last tool error 去重）、`deriveNextStep`（只认最后回复中显式的下一步/next/then/TODO 句子，≤80 字，找不到不编造）、`computeHandoffReadiness`/`renderReadinessLine`、`readinessWorstCase`。新增行均强制脱敏并计入 `handoffCheckpointWorstCaseText` 的最坏模板。
+- 提醒文案（`BRIEFING`、分级提醒、grace 提醒）与四段账本标签共用 `HANDOFF_LEDGER_SECTIONS`，保留 7 项笔记清单并明确要求按四段组织。
+
+### 窗口卡与检索 2.0
+
+- `ctx_history list`（别名 `windows`）为每窗追加确定性 `card:` 行（最新真实用户请求、files / commands / last error / failed tools；读自该窗 shadowed 子集，无新增存储）。
+- `ctx_history search` 改为本地 BM25 排序（空格分词、多词 AND、k1=1.2/b=0.75 长度归一、输出 `score`，同分按 seq），并新增 `window`、`tool`、`file`、`errors` 过滤参数；保留 `archivedOnly`、`limit`（1..200，总数完整统计）与既有提示文案。`ctx_history list` 输出受 `maxToolOutputTokens` 约束。
+
+### 升级工程与 HMR 隔离
+
+- 新增 `scripts/sync-engine-isolated.mjs`：把 preset 引擎的本地依赖闭包（12 个模块）生成到 `lib/engine-isolated/`；`package.json` 的 `./engine` 导出改指向该副本，host 与 preset 引擎不再共享任何本地模块 URL。`npm run sync-engine` / `npm run check-engine` / preflight 校验漂移；`tests/engine-isolation.test.mjs` 静态断言两个入口的相对 import 图零交集、副本不向上引用、导出契约一致。
+- 实测（运行中 staging 1.7.0 → 1.7.1-hmrprobe）：修改 host 与 isolated 的 `config.js`（默认 `maxNotesTokens` 4000→4123）与 `index.js`/`engine.js` 并触发 profile patch 重载后，Settings 返回版本 `1.7.1-hmrprobe`、`defaults.maxNotesTokens: 4123`（显式配置仍 4000）、`engineMounted: true`，host 共享模块真正刷新。1.6.0→1.7.0 首次升级仍建议重启一次。
+- 版本升至 1.7.0；`screenshots/button.png` 替换为含 HUD 的 1.7.0 真机截图（1588×276），`screenshots/settings.png` 替换为 1.7.0 设置面板（1656×1608，v1.7.0、自动换窗：开）。
+
+### 真机验证与测试
+
+- 干净 staging Web 1.7.0（真实 Chromium，`/tmp/ls-home3`）：HUD 显示 `1% #1 无笔记` 与浮层详情；`/longscroll status|why|stats|notes|help` 经浏览器真实执行并回显；HUD「现在换窗」归档 4 轮会话 10 条 / ~1,591 tok，`compaction/summary` 含 `Handoff readiness: PARTIAL 3/7` 与四段 `Ledger — …`，`rollovers.jsonl` 记 `trigger:"manual"`、`windowNo:2`，HUD/`status`/`stats` 同步为窗口 #2；Settings 开启自动换窗保存返回 200 并在 8 秒后保持（v1.7.0）。
+- 全量单测 202 项 / 25 个文件通过（新增 `handoff`、`hud`、`engine-isolation` 测试及 HUD/命令/历史/路由用例）；`lib/engine-isolated` 同步校验通过。
+
 ## 1.6.0 — 2026-12-17（社区改进落地）
 
 ### 新增：截断后同轮续写（可选）
