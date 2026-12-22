@@ -320,6 +320,37 @@ test('reserve-aware threshold fires at the usable wall, not ratio × window', as
   }
 })
 
+test('threshold reserves headroom so a session just below the old wall triggers before the provider socket drops', async () => {
+  // Reproduces the 2026-12-22 report: 1M window, 384k completion reserve,
+  // 0.75 ratio and fallback 8192 gave an old threshold of 607,808 tokens. A
+  // session at 584,368 tokens sat in the [official 550k, 607k] gap and every
+  // request to opencode-go eventually closed with UND_ERR_SOCKET.
+  const ctx = makeFakeCtx(584_368, { contextWindow: 1_000_000 })
+  const patch = patchCompactIfNeeded(async () => ({ shadowedSeqs: [0, 1], shadowedTokenCount: 500_000 }))
+  try {
+    const { engine, calls } = makeEngine(ctx, { thresholdRatio: 0.75, minAddedTokens: 100_000, fallbackBufferTokens: 8192 })
+    await engine.compactIfNeeded(makeAgent([], 384_000), 'pressure', undefined)
+    assert.equal(patch.calls.length, 1)
+    const measured = calls.evaluate.at(-1)
+    assert.equal(measured.thresholdTokens, 542_272)
+    assert.ok(measured.thresholdTokens <= 550_464, 'must trigger no later than official compaction headroom wall')
+    assert.ok(measured.totalTokens > measured.thresholdTokens)
+  } finally {
+    patch.restore()
+  }
+  // The same 584k total but below ratio line in a smaller window still triggers via headroom.
+  const quietCtx = makeFakeCtx(70_000, { contextWindow: 100_000 })
+  const quietPatch = patchCompactIfNeeded(async () => null)
+  try {
+    const { engine, calls } = makeEngine(quietCtx, { thresholdRatio: 0.9, minAddedTokens: 0, fallbackBufferTokens: 1000 })
+    assert.equal(await engine.compactIfNeeded(makeAgent([], 30_000), 'pressure', undefined), null)
+    // usable 70k − 1000 buffer − 10k headroom = 59k; 70k total must trigger.
+    assert.equal(calls.skip.some((info) => info.reason === 'below threshold'), false)
+  } finally {
+    quietPatch.restore()
+  }
+})
+
 test('anti-churn guard holds back until enough tokens were added, then caps to the band below the wall', async () => {
   const ctx = makeFakeCtx(80_000)
   const patch = patchCompactIfNeeded(async () => ({ shadowedSeqs: [0, 1], shadowedTokenCount: 1000 }))
@@ -333,7 +364,10 @@ test('anti-churn guard holds back until enough tokens were added, then caps to t
     patch.restore()
   }
 
-  // A committed switch refreshes the baseline; the immediate next step is held back.
+  // A committed switch refreshes the baseline. When the rollover leaves the
+  // session above the trigger line (only 1000 tokens were archived from 80k),
+  // anti-churn must NOT mask the over-threshold state: the next step triggers
+  // again instead of sending an oversized request to the provider.
   const ctx2 = makeFakeCtx(80_000)
   const patch2 = patchCompactIfNeeded(async () => ({ shadowedSeqs: [0, 1], shadowedTokenCount: 1000 }))
   try {
@@ -342,8 +376,8 @@ test('anti-churn guard holds back until enough tokens were added, then caps to t
     await engine.compactIfNeeded(agent, 'pressure', undefined)
     assert.equal(patch2.calls.length, 1)
     await engine.compactIfNeeded(agent, 'pressure', undefined)
-    assert.equal(patch2.calls.length, 1)
-    assert.match(calls.skip.at(-1).reason, /only 1000 tokens/)
+    assert.equal(patch2.calls.length, 2)
+    assert.equal(calls.skip.some((info) => /only 1000 tokens/.test(String(info.reason))), false)
   } finally {
     patch2.restore()
   }

@@ -29,7 +29,7 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 - **人工命令 `/longscroll`**：一条命令立即换窗，回执为人读中文，成功 ✅ / 失败 ❌，绝不静默降级；另有 `status|why|stats|notes|help` 只读诊断子命令。
 - **一键换窗按钮**：输入框工具行 26px 正圆按钮（蓝底金环 + 白猫图案，与插件图标、README banner 同一只白猫），点击等同 `/longscroll`，草稿自动保护。
 - **三带自动换窗**：quiet → grace 提醒 → forced 自动换窗，宿主事件驱动，阈值统一 0.75（含 provider 覆盖）；提醒不再只说「换窗」，而是带当前预算数字并明确列出要写进 `ctx_notes` 的 7 项具体内容。
-- **预算方程阈值**：触发线 = min(ratio × 窗口, 可用墙 − 缓冲)，可用墙 = 窗口 − 输出预留（max_tokens），不会在 provider 墙前空等。
+- **预算方程阈值**：触发线 = min(ratio × 窗口, 可用墙 − 缓冲 − 安全余量)，可用墙 = 窗口 − 输出预留（max_tokens）；安全余量 = min(65536, 窗口 × 10%)，与宿主官方压缩的 headroom 对齐，不会在 provider 墙前空等，也不会贴着墙把超大请求发给 provider。
 - **零输出截断自愈**：回合以 `max-tokens` 结束且既无正文也无工具调用时，先换窗再自动续跑，不再等人来敲「继续」。
 - **截断后同轮续写（1.6.0，可选）**：回合以 `max-tokens` 结束但**已经写出部分正文/工具调用**时，在 `agent/turn-stopping` 用 `agent.steer()` 注入一条同轮续写提示，让模型接着把剩下的内容写完。默认关闭（`continueOnTruncation: true` 打开）；单轮上限 `maxTruncatedContinues`（默认 2，0–5），连续 2 次没有任何流式产出的续写自动停手；用户中止、已有排队输入、零输出回合、子代理/自动化会话（消息来源不是真实用户）不接管。真实 staging：600-token 上限下首段被截断后自动续写完成正文，`engine-state.json` 记录 `truncatedContinues: 1`。
 - **笔记内联交接（1.6.0，可选）**：`inlineNotes: true` 时，换窗锚点在原有指针/机械内容之后附上当前 `ctx_notes` 原文（受 `maxNotesTokens` 限制），模型不调用 `ctx_notes read` 也能看到完整笔记；默认关闭，保持「指针 + 按需 read」的较小首条消息；可用性探针会把内联上限计入最坏模板计价。
@@ -52,6 +52,7 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 - **每会话临时阈值与复读提示（1.10.0）**：`/longscroll threshold 0.6` 仅对当前会话生效（进程内 `Map`，不写配置、重启失效），`/longscroll threshold off` 恢复全局；HUD、状态与 `get_context_remaining` 标明 override 与全局值。HUD 额外扫描最近 assistant 回复的行级重复度：疑似复读时胶囊显示「复读?」，浮层给出扫描消息数/行数、单行最高次数与 Top3 占比，只报计数与比例，不回显原文、不改请求。
 - **修复 `sections` 提示注入（1.10.0）**：DSH 0.3.0-rc.2 的系统提示组装结果是 `{sections, contexts, variables}`；现已新增 `lib/prompt.js` 统一追加唯一 section（兼容旧 `system/developer` 形状），预算提醒与跨会话 journal 在真实宿主中都会出现在系统提示里。
 - **HUD 内编辑交接单（1.10.0）**：在原「复制交接单」旁新增「编辑交接单」，浮层内 textarea 预览/修改后可「复制编辑结果」「重新生成」「返回」；只发生在浏览器内，不写盘、不自动发送、不改原会话。
+- **阈值安全余量修复（1.10.1）**：修复 1M 窗口 / 384k 输出预留场景下触发线被算成 607,808（高于官方安全线 550,464）的问题——584k 上下文的会话一直不换窗，简单任务每步都发送超大请求，在 opencode-go 上表现为反复 `Connection error.: other side closed (UND_ERR_SOCKET)` 与超长耗时。现在触发线额外预留 `min(65536, 窗口 × 10%)` 安全余量（同场景为 542,272），防抖上限改为 `min(配置值, 触发线 − 换窗后基数)`，绝不把换窗推迟到触发线之后。staging 复现同一 584k 会话：触发自动换窗 #14（归档 492,398 tokens）后 3 秒内返回成功。
 - **强制脱敏**：引擎自动生成的锚点、交接单、journal 文本过手机号 / 邮箱 / 证件号 / 企业名与 `sk-*` / GitHub / AWS / Slack / Bearer 等常见密钥形态脱敏，命中只记数量，不回显原文。
 - **可观测**：`engine-state.json` 记录每次换窗触发源、拒绝原因、预算测量与逐会话证据账本（最近 8 个会话）；HUD 与 `/longscroll status|why` 都读取同一份状态。
 - **用户约束保持（1.2.0）**：换窗锚点自动带上最近至多 3 条从归档用户消息中机械抽取的硬约束（“不要改某文件”“必须先跑测试”，中英文指令词、问句排除、每条 120 字硬上限、强制脱敏），新窗口不先回查也能看到用户立的规矩。
@@ -78,7 +79,7 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 
 | 平台 / 版本 | 状态 |
 |---|---|
-| DSH 0.3.0-rc.2 + Web profile | ✅ 1.10.0 已发布（GitHub Release / Gitee Release `v1.10.0`，npm 未发布）；已验证（1.9.0 开发期，`/tmp/ls-home4` 真实 Chromium）：HUD 显示上下文构成（系统 ~1,605 / 工具定义 ~8,424 / 消息 ~1,521 tok）、会话累计缓存命中率 64.4%、工具输出 Top；手动换窗后 HUD 显示「上次换窗（manual）· 归档 6 条 / ~1,453 tokens」与「换窗后新增：尚无新的模型请求」；HUD「复制交接单」触发的 `GET /dsh-longscroll/handoff` 返回 200（1,698 字符），`/longscroll handoff --write` 真机写入 0600 文件、`/longscroll stats` 显示账本行；Settings 渲染 23 项 / 23 个「?」/ 初始 0 展开，观察开关经设置接口保存并热重载后 `observeEnabled:true`、`enabled:false`，恢复应用模式后 `enabled:true`；单测 230 项 / 28 文件。1.10.0 开发期：248 项 / 31 文件单测通过；staging（`/tmp/ls-home5`，1.10.0，真实 Chromium + opencode-go）已验证 25 项设置页、新配置热重载、HUD 任务卡/编辑后复制到剪贴板、`task_card` 模型回合、journal 新会话注入与关闭开关、历史/跨工作区/子会话不注入、`/longscroll threshold`、复读 HUD、L2/L3 分级减重；四张截图均已用 1.10.0 staging 重拍。此前 1.8.0 已验证窗口内工具结果减重（52,481 字符 read → 1,517 字符结构摘要、估算省 12,741 tokens、未换窗）与 22 项设置；1.7.0 已验证 HUD 浮层、`/longscroll status|why|stats|notes`、手动换窗、Handoff 2.0 与设置保存热重载；1.6.0 验证截断续写与子代理自动换窗；1.5.0 验证自动换窗、按钮与设置恢复。**DSH 0.3.0-rc.4 未验证**：本机仍为 0.3.0-rc.2，升级前需先跑 preset 同步与回归 |
+| DSH 0.3.0-rc.2 + Web profile | ✅ 1.10.1 已发布（GitHub Release / Gitee Release `v1.10.1`，npm 仍为 1.8.0）；已验证（1.9.0 开发期，`/tmp/ls-home4` 真实 Chromium）：HUD 显示上下文构成（系统 ~1,605 / 工具定义 ~8,424 / 消息 ~1,521 tok）、会话累计缓存命中率 64.4%、工具输出 Top；手动换窗后 HUD 显示「上次换窗（manual）· 归档 6 条 / ~1,453 tokens」与「换窗后新增：尚无新的模型请求」；HUD「复制交接单」触发的 `GET /dsh-longscroll/handoff` 返回 200（1,698 字符），`/longscroll handoff --write` 真机写入 0600 文件、`/longscroll stats` 显示账本行；Settings 渲染 23 项 / 23 个「?」/ 初始 0 展开，观察开关经设置接口保存并热重载后 `observeEnabled:true`、`enabled:false`，恢复应用模式后 `enabled:true`；单测 230 项 / 28 文件。1.10.0 开发期：248 项 / 31 文件单测通过；staging（`/tmp/ls-home5`，1.10.0，真实 Chromium + opencode-go）已验证 25 项设置页、新配置热重载、HUD 任务卡/编辑后复制到剪贴板、`task_card` 模型回合、journal 新会话注入与关闭开关、历史/跨工作区/子会话不注入、`/longscroll threshold`、复读 HUD、L2/L3 分级减重；四张截图均已用 1.10.0 staging 重拍。此前 1.8.0 已验证窗口内工具结果减重（52,481 字符 read → 1,517 字符结构摘要、估算省 12,741 tokens、未换窗）与 22 项设置；1.7.0 已验证 HUD 浮层、`/longscroll status|why|stats|notes`、手动换窗、Handoff 2.0 与设置保存热重载；1.6.0 验证截断续写与子代理自动换窗；1.5.0 验证自动换窗、按钮与设置恢复。**DSH 0.3.0-rc.4 未验证**：本机仍为 0.3.0-rc.2，升级前需先跑 preset 同步与回归 |
 | DSH 其他版本（<0.3.0-rc.2 或后续版本） | 未验证：`engines.dsh` 限定 `^0.3.0-rc.2`；升级 DSH 后先跑 `node scripts/sync-presets.mjs` 与 `npm run preflight`（`--check` 会点名 preset 漂移） |
 | Node.js | ✅ `>=20`（本机 24.22.3） |
 | 无 `webServer` 的 profile（如 headless） | ❌ 当前不激活：宿主等待 `webServer` 注入；请使用 Web/Desktop profile |
@@ -245,6 +246,8 @@ npm run preflight                       # 发布前自检（单测 + preset 漂�
 
 1.9.0 开发期验证（2026-12-21，`/tmp/ls-home4` staging 升级到 1.9.0，真实 Chromium + `xiaomi-token-plan-cn / mimo-v2.6-flash`）：① HUD 浮层在原有读数下新增「上下文构成 系统 ~1,605 · 工具定义 ~8,424 · 消息 ~1,521 tok（宿主估算）」「缓存与用量 会话累计 输入 22,468（缓存读 14,464 · 缓存写 0 · 未缓存 8,004）· 输出 138 · 缓存命中率 64.4%」「工具输出 Top #22 read ~388 tok」，并显示「复制交接单 / 现在换窗 / 关闭」三个按钮；点击「复制交接单」后按钮变为「已复制交接单」，页面无 `pageerror`。② 点击「现在换窗」手动换窗后当前窗口 #2，HUD 显示「上次换窗 2026-12-21T07:25:03.119Z（manual）· 归档 6 条 / ~1,453 tok」与「换窗后新增 尚无新的模型请求（或 provider 尚未上报）」；`GET /dsh-longscroll/handoff?sessionId=…` 由 HUD 按钮真实触发，返回 200 / 1,698 字符 Markdown。③ `/longscroll handoff --write` 在浏览器真实提交，生成 `~/.dsh/dsh-longscroll/handoffs/session-…-20261221T072552Z.md`（目录 0700、文件 0600、2,979 字节），包含六段、脱敏与 `PARTIAL 4/7` 就绪度；`/longscroll stats` 输出上下文构成、缓存与用量、上次换窗与换窗后新增账本行。④ Settings 初始渲染 **23** 个设置项 / 23 个「?」/ 0 个展开面板（新项 `pruneToolResultsObserve`「先观察：只统计能省多少（不改内容）」）；通过 `POST /dsh-longscroll/settings {patch:{pruneToolResults:false,pruneToolResultsObserve:true}}` 保存并热重载后，`GET` 返回 `apply:false / observe:true`、`pruning.enabled:false / observeEnabled:true / observeConfigured:true`；恢复 `{pruneToolResults:true, pruneToolResultsObserve:false}` 后回到 `enabled:true / observeEnabled:false`。⑤ 新截图：`screenshots/button.png`（1588×276）、`screenshots/settings.png`（1656×1608，v1.9.0，23 项）、`screenshots/hud-popover.png`（1986×1252，含账本与复制按钮）、`screenshots/prune-settings.png`（1168×886，含观察开关与展开的帮助）；均为真实 staging / Chromium 截图。⑥ 单测 **230 项 / 28 个文件**通过；`engine-isolated` 副本与 `config.js` 同步。**未验证 DSH 0.3.0-rc.4**（本机仍是 rc.2）；未做跨 provider 缓存口径的对账。
 
+1.10.1 修复验证（2026-12-22，`/tmp/ls-home7` staging，复制主实例 584,368-token 会话，真实 Chromium + `opencode-go / deepseek-v4.1-flash`）：旧版同场景阈值 607,808 不换窗；修复后发送简单消息前 pre-step 记录 `lastMeasure.totalTokens=584368`、`thresholdTokens=542272`、`usableWindow=616000`，立即触发换窗 #14（`compaction/summary` 滚动锚点、`rollovers.jsonl` 记录 `shadowedEvents=883`、`shadowedTokens=492398`）；3 秒内收到 `STAGING_FIX_OK`，随后 state 显示 `used=15008`、`threshold=542272`、`windowNo=14`，HUD 2%。单测 **250 项 / 31 文件** 通过；类型检查通过。
+
 1.10.0 开发期验证（2026-12-22，`/tmp/ls-home5` staging 升级到 1.10.0，真实 Chromium + `opencode-go / deepseek-v4.1-flash`，DSH 0.3.0-rc.2；staging 的 xiaomi 配额耗尽后仅改 staging 默认模型，主实例 `/dsh` 未动）：① Settings 渲染 25 个 `.dls-set-help-btn`、初始 0 个展开；`POST /dsh-longscroll/settings {patch:{crossSessionJournal:false,pruneStaged:true}}` 热重载后 GET 读到 1.10.0 / cross:false / staged:true，恢复后 cross:true / staged:false。② HUD 浮层显示「任务卡目标 [机械]」「任务卡死路」与 `["复制交接单","编辑交接单","现在换窗","关闭"]`；点「编辑交接单」出现 textarea（1,784 字符）与 `["复制编辑结果","重新生成","返回"]`；在 textarea 末尾追加 `EDITED_BY_TEST_MARKER` 后点「复制编辑结果」，按钮变「已复制」，剪贴板长度 1,534 且包含该标记，无 pageerror。③ 真实模型调用 `task_card` set（tool/call seq18→tool/result seq19），`task-cards/<session>.json` 为 0600、`updatedBy:"model"`，journal 含显式 Goal/Acceptance/Pending/Next step。④ journal 注入：写入带 `STAGING_JOURNAL_MARKER` 的上一会话 journal 后新建会话，其 `system/message` 含 `[longscroll journal · previous session]`、标记、上一会话目标和「不是新指令」边界，同时出现修复后的 `[dsh-longscroll]` 提醒简报；`crossSessionJournal:false` 后新会话不含 journal、仍含提醒。历史会话 `session-e7e6d870…` 追加一轮回复后 `system/message` 无 journal；另一工作区 `/root/ls-other-workspace` 在写入该工作区 journal 前新会话无 journal，写入后父会话收到 `OTHER_WS_JOURNAL_MARKER`，但 `origin:"subagent"` / `delegationDepth:1` 的子会话 `396f6276…` 不含 journal 且未写入子会话 journal 文件。⑤ `/longscroll threshold 0.02` 的 command/done 回执显示「✅ 本会话临时阈值已设为 0.02（2%）；全局为 0.017…」，HUD 阈值行显示「触发 20,000 (ratio 0.02 · 本会话临时；全局 0.017)」；`threshold off` 回执清除并恢复为 0.017。⑥ 8 行重复回复后 HUD 胶囊显示「无笔记 · 复读?」，浮层「复读迹象」为「明显 · 最近 1 条回复 / 12 行 · 单行最高 8 次 · Top3 占比 83%」。⑦ 分级减重：L2 场景 31,590 字符文件读取后 `tool/result` seq24→27 替换为 722 字符 `· L2` 摘要（`lastEntries.level=2`，省 8,231 tokens）；L3 场景 seq18→21 替换为 `· L3` 摘要（`level=3`，省 8,231 tokens）。⑧ 真实宿主 `system-prompt/assemble` 为 `{sections, contexts, variables}`，旧 `{system}/{developer}` 追加逻辑会静默跳过提醒/journal；已由 `lib/prompt.js` 修复并在此 staging 验证。⑨ 新截图：`button.png`（1592×280）、`settings.png`（1656×1608，25 项）、`hud-popover.png`（700×1080，含任务卡与复制/编辑按钮，动作行吸底）、`prune-settings.png`（1152×932，含分级减重开关与展开说明）。⑩ 248 项 / 31 文件单测通过，类型检查 `npx typescript@5.9.3 tsc` 通过。
 
 ## 配置
@@ -263,8 +266,8 @@ npm run preflight                       # 发布前自检（单测 + preset 漂�
 | `maxConsecutiveRecoveries` | `2` | 同会话连续自愈上限（1–5） |
 | `providerThresholds` | `{ "kiro-vision": 0.75 }` | 按供应商覆盖比例；`{}` = 全局统一 |
 | `routeThresholds` | `{}` | 按精确 `provider/model` 覆盖比例（键须形如 `provider/model`）；优先级高于 provider 与全局 |
-| `thresholdTokens` | `0` | 可选的绝对触发上限；0=关闭，或 ≥256 的整数；触发线取比例线、可用墙−缓冲、本值三者最小值 |
-| `fallbackBufferTokens` | `8192` | 缓冲带宽度 |
+| `thresholdTokens` | `0` | 可选的绝对触发上限；0=关闭，或 ≥256 的整数；触发线取比例线、可用墙−缓冲−安全余量、本值三者最小值 |
+| `fallbackBufferTokens` | `8192` | 缓冲带宽度；同时从可用墙中扣除（另有安全余量） |
 | `maxToolOutputTokens` | `8192` | `ctx_notes` / `ctx_history` 单次读取的估算 token 上限（≥256）；**不是**工具输出折叠或自动截断；README 旧版描述有误，1.6.0 已更正 |
 | `notesDir` | `<dsh home>/dsh-longscroll/notes` | 笔记目录 |
 | `retainRatio` | 自动 `min(0.16, 有效阈值/2)` | 仅过 base 配置校验；换窗不按比例留尾 |
@@ -296,9 +299,9 @@ npm run preflight                       # 发布前自检（单测 + preset 漂�
 - **grace**：触发线 ~ 触发线 + 8192 tok，提醒一次写笔记，继续工作（每窗口代号只提醒一次）；
 - **forced**：≥ 触发线 + 8192 tok，执行与手动 `/longscroll` 完全相同的机械换窗。
 
-触发线是**预算方程**：`threshold = min(ratio × contextWindow, (contextWindow − completionReserve) − 8192, thresholdTokens 若 > 0)`。输出预留 `completionReserve` 取最近一次请求头里的 `max_tokens`，缺失时退回 adapter 的 `defaultMaxTokens`。`ratio` 依次取 `routeThresholds["provider/model"]` > `providerThresholds[provider]` > `thresholdRatio`；提醒与 `get_context_remaining` 读取同一结果。
+触发线是**预算方程**：`threshold = min(ratio × contextWindow, (contextWindow − completionReserve) − fallbackBufferTokens − headroom, thresholdTokens 若 > 0)`，其中 `headroom = min(65536, contextWindow × 10%)`，与宿主官方压缩的 headroom 对齐，避免阈值贴着 provider 可用墙。输出预留 `completionReserve` 取最近一次请求头里的 `max_tokens`，缺失时退回 adapter 的 `defaultMaxTokens`。`ratio` 依次取 `routeThresholds["provider/model"]` > `providerThresholds[provider]` > `thresholdRatio`；提醒、HUD、交接与 `get_context_remaining` 读取同一结果。
 
-防抖（默认 100,000 tok）在小窗口上会被封顶为 `min(配置值, 可用墙 − 换窗后基数 − 缓冲)`，否则小窗口换完窗就永久锁死、只能等墙。
+防抖（默认 100,000 tok）会封顶为 `min(配置值, 触发线 − 换窗后基数)`：既避免小窗口换完窗后立刻再换，也绝不让防抖把换窗推迟到触发线之后；若换窗后基数已高于触发线（例如只归档了很少历史），下一步立即再次换窗，而不会带着超大上下文继续请求。
 
 ### 上下文 HUD 与 `/longscroll` 诊断（1.7.0）
 
@@ -308,7 +311,7 @@ npm run preflight                       # 发布前自检（单测 + preset 漂�
 
 ### 窗口内工具结果减重（1.8.0，可选）
 
-`pruneToolResults: true`（默认 `false`）、`auto: true` 且长卷引擎接管压缩时，host 在 `agent/pre-step`、引擎测量之前运行减重管理器（`lib/prune.js`）。它从 `session.surface.nodes` 里选出候选 `tool/result`：最近 `pruneToolResultKeepRecent` 个结果、所有 `isError` 结果、已减重结果和小于 `pruneToolResultMinChars` 字符的结果跳过；其余按「旧 turn 优先、当前 turn 随后，同组字符数大者优先」尝试替换。只有上下文达到自动换窗触发线（`min(ratio×窗口, 可用墙−缓冲, thresholdTokens)`）时才运行，目标是把估算用量压到 `触发线 − min(fallbackBufferTokens, 触发线×0.2)` 以下，然后让引擎重新测量；若仍超线，引擎照常执行整窗换窗。
+`pruneToolResults: true`（默认 `false`）、`auto: true` 且长卷引擎接管压缩时，host 在 `agent/pre-step`、引擎测量之前运行减重管理器（`lib/prune.js`）。它从 `session.surface.nodes` 里选出候选 `tool/result`：最近 `pruneToolResultKeepRecent` 个结果、所有 `isError` 结果、已减重结果和小于 `pruneToolResultMinChars` 字符的结果跳过；其余按「旧 turn 优先、当前 turn 随后，同组字符数大者优先」尝试替换。只有上下文达到自动换窗触发线（`min(ratio×窗口, 可用墙−缓冲−安全余量, thresholdTokens)`）时才运行，目标是把估算用量压到 `触发线 − min(fallbackBufferTokens, 触发线×0.2)` 以下，然后让引擎重新测量；若仍超线，引擎照常执行整窗换窗。
 
 每个替换遵循 DSH 真实的 `compaction/prune` 协议：先追加影子事件（`shadowedRange`、`shadowedSeqs`、`shadowedTokenCount`），再以 `surfaceOp: { op: 'replace', startSeq, endSeq }`、`sourceEventSeqs: [原 seq]` 追加新的 `tool/result`。原事件仍在持久会话流中，`ctx_history read seqs=[原 seq]` 可逐字取回；`ctx_history` 的 `archivedSeqs()` 同时纳入 prune 影子 seq，所以 `archivedOnly=true` 的检索不会因为减重而漏掉原文。替换文本以 `[longscroll] pruned tool output` 开头，带原 seq 与原字符数，并写明 `ctx_history read seqs=[N]`。
 
@@ -445,7 +448,7 @@ host 引擎的 `agent/pre-step` 监听会收到预设与进程内子代理会话
 顶层 `compaction-basic` 由 Web profile 禁用；各 Agent preset 隔离的压缩组由随包附带的 `presets/longscroll.patch.yml` 换成 `dsh-longscroll/engine`（engine-only、auto:false），自动换窗统一走 host 引擎；覆盖是否到位可在 `engine-state.json` 的 `functioning.foreignCompactions` 看到。
 
 **为什么触发线不是简单的 85%？**
-因为 provider 的预算是方程：输入 + 请求的 max_tokens ≤ 窗口。加大 max_tokens 时可用输入上限远低于比例线，纯百分比阈值会在墙前空等——所以用 min(ratio×窗口, 可用墙−缓冲)。
+因为 provider 的预算是方程：输入 + 请求的 max_tokens ≤ 窗口。加大 max_tokens 时可用输入上限远低于比例线，纯百分比阈值会在墙前空等——所以用 min(ratio×窗口, 可用墙−缓冲−安全余量)；安全余量 `min(65536, 窗口×10%)` 与官方压缩 headroom 对齐，避免请求贴近 provider 墙而被断开。
 
 **会话中途切模型（比如切到 azure）会失效吗？**
 不会。窗口按最近一次真实请求的 provider/model 计算，切模型后下一步就用新窗口重新定阈值。

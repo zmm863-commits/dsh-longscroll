@@ -1,5 +1,24 @@
 # 更新日志
 
+## 1.10.1 — 2026-12-22（阈值安全余量修复：连接错误与简单任务超长耗时）
+
+### 问题与根因
+
+- 用户报告启用长卷后出现“本轮运行失败 Connection error.: other side closed (UND_ERR_SOCKET)”，且完成简单任务耗时非常长。
+- 根因：1M 窗口 / 384k completion reserve / 0.75 比例 / 8192 缓冲下，旧触发线 = min(750,000, 616,000 − 8,192) = 607,808；DSH 官方压缩还会扣除 65,536 headroom，安全线是 550,464。一个 584,368 tokens 的会话刚好落在 [550,464, 607,808] 的空档里：长卷不换窗，每一步都向 opencode-go 发送约 584k tokens 的请求；流式连接被服务端关闭（UND_ERR_SOCKET），重试与 21+ 分钟级等待由此而来。旧版 `keepCurrentTurn` 归档量不足时，`minAddedTokens` 防抖上限也按可用墙而不是触发线计算，可能进一步把换窗推迟到安全线之后。
+
+### 修复
+
+- `lib/config.js` 新增 `ROLLOVER_HEADROOM_TOKENS = 65536`、`rolloverHeadroomTokens(window)`、`rolloverThresholdTokens({...})`：统一触发线 = `min(ratio × window, usableWindow − fallbackBufferTokens − headroom, thresholdTokens)`，`headroom = min(65536, window × 10%)`，与宿主官方压缩的 headroom 对齐；`index.js`（HUD、`get_context_remaining`）、`reminder.js`、`prune.js`、`rollover.js` 与 engine-isolated 副本全部改用同一函数。
+- 防抖上限改为 `min(minAddedTokens, max(0, thresholdTokens − baseline))`；基线已高于触发线时立即再次换窗，不再带着超大上下文继续请求。
+- `get_context_remaining` 新增 `safety headroom` 行，显示当前窗口的安全余量与缓冲扣除。
+- 主实例场景（opencode-go / deepseek-v4.1-flash，1M 窗口，384k 预留）新触发线为 **542,272**（旧 607,808）；584,368 的会话在下一轮前即自动换窗。
+
+### 验证
+
+- 单测 **250 项 / 31 文件通过**（新增阈值安全余量、旧失败场景回归、防抖不再越过触发线）；`host.test.mjs` 小窗口读数更新为 708 / 强制带 8900。
+- staging（`/tmp/ls-home7`，复制主实例 584,368-token 会话，真实 opencode-go，1.10.1 代码）：旧逻辑阈值 607,808 不换窗；修复后 `before send state` 虽因脚本查询返回 `ok:false` 但真实新请求在 pre-step 记录 `lastMeasure.totalTokens=584368 / thresholdTokens=542272`，立即触发 `compaction/summary`（window #14，归档 492,398 tokens），3 秒内收到模型回复 `STAGING_FIX_OK`。`engine-state.json` 与 `rollovers.jsonl` 同步记录了该次 pressure 换窗。
+- **发布**：本地包 `dsh-longscroll-1.10.1.tgz`；GitHub Release `v1.10.1` 与 Gitee Release `v1.10.1` 已发布（tag + 安装包资产）。npm 仍未成功发布：本机 npm 无认证；GitHub Actions `Publish to npm` 需先在 npmjs 为仓库配置 Trusted Publishing（1.10.0 时 run 50957399274 返回 E404）。
 ## 1.10.0 — 2026-12-22（任务卡、跨会话 journal、分级减重与 HUD 编辑）
 
 ### 任务卡 / 工作图（零模型）

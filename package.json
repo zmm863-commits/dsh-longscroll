@@ -1,6 +1,6 @@
 {
   "name": "dsh-longscroll",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "description": "长卷 LongScroll — zero-call-model context window management for DeepSeek Harness: lossless whole-window rollover, in-window tool-result slimming, handoff anchors (optional inline notes), budget reminders, working notes, verbatim recall, optional same-turn continuation after truncation, exact provider/model thresholds, a session task card, an automatic cross-session journal, staged tool-result folding, and a visual Settings section. 零模型调用的上下文窗口自动管理：整窗无损换窗、窗口内工具结果结构减重、交接锚点、预算提醒、工作笔记、逐字回查、截断后同轮续写、精确路由阈值、会话任务卡、跨会话 journal、分级减重与可视化设置界面。",
   "keywords": [
     "dsh-plugin",
