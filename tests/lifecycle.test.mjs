@@ -135,7 +135,7 @@ test('auto=false still mounts tools, command, state route and engine but disarms
   apply(host.ctx, { auto: false })
   assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'task_card'])
   assert.equal(host.commands.length, 1)
-  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/handoff', '/dsh-longscroll/settings', '/dsh-longscroll/state'])
+  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/handoff', '/dsh-longscroll/resume', '/dsh-longscroll/settings', '/dsh-longscroll/state'])
   assert.equal(host.provided.has('compaction'), true)
   for (const event of ['agent/pre-step', 'agent/request-error', 'system-prompt/assemble', 'session/event']) {
     assert.equal(host.hasHandler(event), false, `${event} must not be armed when auto=false`)

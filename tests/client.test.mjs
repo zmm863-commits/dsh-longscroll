@@ -485,6 +485,7 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
     maxNotesTokens: '2500',
     providerThresholds: 'kiro-vision: 0.7\nazure: 0.8',
     routeThresholds: 'deepseek/deepseek-chat: 0.65',
+    windowTokens: '',
     thresholdTokens: '123456',
     notesDir: '/tmp/notes',
     pruneToolResults: true,
@@ -493,6 +494,21 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
     pruneToolResultKeepRecent: '4',
     pruneStaged: true,
     crossSessionJournal: false,
+    autoRecall: true,
+    autoRecallTopK: '3',
+    autoRecallMaxChars: '900',
+    autoSkeletonNotes: false,
+    showCostEstimate: false,
+    costCacheReadPerM: '0.04',
+    costCacheMissPerM: '2',
+    costOutputPerM: '8',
+    degradationGuard: false,
+    degradationTriggerRatio: '0.6',
+    degradationMinTurns: '15',
+    degradationUsageFloor: '0.5',
+    retainRecentTokens: '0',
+    pruneEntityAware: true,
+    contextTaxWarnPercent: '25',
   })
   assert.equal(exports.formatProviderThresholds(null), '')
   assert.equal(exports.formatProviderThresholds({}), '')
@@ -517,6 +533,14 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
   assert.equal(patch.pruneToolResultMinChars, 2048)
   assert.equal(patch.pruneToolResultKeepRecent, 4)
   assert.equal(patch.pruneStaged, true)
+  assert.equal(patch.autoRecall, true)
+  assert.equal(patch.autoRecallTopK, 3)
+  assert.deepEqual(plain(patch.windowTokens), {})
+  assert.equal(patch.showCostEstimate, false)
+  assert.equal(patch.retainRecentTokens, 0)
+  assert.equal(patch.pruneEntityAware, true)
+  assert.deepEqual(plain(exports.parseWindowTokens('deepseek/deepseek-v4-pro: 272000\ndefault=200000')), { 'deepseek/deepseek-v4-pro': 272000, default: 200000 })
+  assert.throws(() => exports.parseWindowTokens('bad line'), /上下文窗口覆盖/)
   assert.equal(patch.crossSessionJournal, false)
   assert.equal(patch.keepCurrentTurn, false)
   assert.equal(patch.requireNotes, true)
@@ -646,7 +670,7 @@ test('apply decorates bare /longscroll through commandUi so one Enter still roll
   const { exports } = loadClient({ document: makeDocument().doc })
   const decorated = []
   const calls = []
-  let injected = null
+  const injectedCalls = []
   const slots = {
     inject(name, factory) { for (const _ of factory()) { /* drain */ } return () => {} },
     register() { return () => {} },
@@ -655,7 +679,7 @@ test('apply decorates bare /longscroll through commandUi so one Enter still roll
     effect(fn) { const r = fn(); return typeof r === 'function' ? r : () => {} },
     slots,
     inject(deps, callback) {
-      injected = deps
+      injectedCalls.push([...deps])
       callback({
         effect(fn) { const r = fn(); return typeof r === 'function' ? r : () => {} },
         commandUi: { decorate(definition) { decorated.push(definition); return () => {} } },
@@ -664,7 +688,8 @@ test('apply decorates bare /longscroll through commandUi so one Enter still roll
     },
   }
   exports.apply(ctx)
-  assert.deepEqual([...injected], ['commandUi', 'sessions'])
+  assert.deepEqual(injectedCalls[0], ['commandUi', 'sessions'])
+  assert.deepEqual(injectedCalls[1], ['sessions', 'workspaces', 'uiWorkspace'])
   assert.equal(decorated.length, 1)
   assert.equal(decorated[0].name, 'longscroll')
   assert.equal(decorated[0].ui.kind, 'action')
@@ -672,4 +697,37 @@ test('apply decorates bare /longscroll through commandUi so one Enter still roll
   decorated[0].ui.run({ sessionId: 'sess-1' })
   assert.deepEqual(calls, ['/longscroll'])
   assert.doesNotThrow(() => decorated[0].ui.run({ sessionId: 'missing' }))
+})
+
+test('hudDetails renders new guard, window source, context tax, cost and review rows', () => {
+  const { exports } = loadClient()
+  const state = {
+    ok: true, engineMounted: true, archivable: true,
+    hud: {
+      percentUsed: 70, band: 'grace', windowNo: 3,
+      notes: { state: 'fresh' },
+      usedTokens: 70000, contextWindow: 100000, declaredWindow: 100000, windowSource: 'calibrated', remainingTokens: 30000,
+      thresholdTokens: 60000, forceAt: 68000, toForced: 0, thresholdRatio: 0.6,
+      auto: true, requireNotes: false, inlineNotes: false,
+      guard: { enabled: true, active: true, level: 'likely', turns: 16, minTurns: 15, usageFraction: 0.7, usageFloor: 0.5, triggerRatio: 0.6, normalRatio: 0.75, effectiveRatio: 0.6, reason: 'active' },
+      contextTax: { taxTokens: 23000, percent: 23, warn: false, warnPercent: 25 },
+      cost: { available: true, sessionCost: 1.44, afterRolloverCost: 0.19, currentRequestCacheCost: 0.02, rolloverFixedCost: 0.0136, breakevenRequests: 1 },
+      review: { rows: [{ windowNo: 3, at: '2026-12-22T01:00:00.000Z', trigger: 'pressure', shadowedEvents: 12, shadowedTokens: 800, readiness: { level: 'READY', score: 6, max: 7 }, recallCount: 2, windowCacheHitPercent: 76.9 }] },
+      rollover: { count: 2, lastAt: null, lastTrigger: null },
+      pruning: { enabled: false },
+    },
+  }
+  const rows = exports.hudDetails(state)
+  const find = (label) => rows.find((row) => row.label === label)?.value ?? ''
+  assert.ok(find('窗口来源').includes('超窗后会话内实测校准'))
+  assert.ok(find('退化守卫').includes('已提前触发线至 0.6'))
+  assert.ok(find('上下文税').includes('23%'))
+  assert.ok(find('费用估算').includes('会话累计 ¥1.44'))
+  assert.ok(find('费用估算').includes('不是账单'))
+  assert.ok(find('最近换窗复盘').includes('自动召回 2 个旧窗卡'))
+  assert.ok(find('最近换窗复盘').includes('本窗缓存命中 76.9%'))
+
+  const warnState = { ...state, hud: { ...state.hud, contextTax: { taxTokens: 30000, percent: 30, warn: true, warnPercent: 25 } } }
+  const warning = exports.hudDetails(warnState).find((row) => row.label === '上下文税').value
+  assert.ok(warning.includes('高于 25% 告警线'))
 })

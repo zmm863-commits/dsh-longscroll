@@ -39,6 +39,10 @@ export const ENGINE_MODULES = Object.freeze([
   'constraints.js',
   'facts.js',
   'handoff.js',
+  'recall.js',
+  'guard.js',
+  'degeneration.js',
+  'skeleton.js',
   'runtime.js',
 ])
 

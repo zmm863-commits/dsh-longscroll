@@ -32,6 +32,8 @@ test('measureBudget uses header route, computes usable window and remaining', as
   assert.deepEqual(budget, {
     totalTokens: 500,
     contextWindow: 1000,
+    declaredWindow: 1000,
+    windowSource: 'host',
     remaining: 500,
     baselineKind: 'replay',
     provider: 'p',

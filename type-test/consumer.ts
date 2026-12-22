@@ -41,6 +41,22 @@ const config: LongscrollConfig = {
   maxNotesTokens: 4000,
   pruneStaged: true,
   crossSessionJournal: true,
+  autoRecall: true,
+  autoRecallTopK: 3,
+  autoRecallMaxChars: 900,
+  showCostEstimate: false,
+  costCacheReadPerM: 0.04,
+  costCacheMissPerM: 2,
+  costOutputPerM: 8,
+  degradationGuard: false,
+  degradationTriggerRatio: 0.6,
+  degradationMinTurns: 15,
+  degradationUsageFloor: 0.5,
+  retainRecentTokens: 0,
+  windowTokens: { 'deepseek/deepseek-v4-pro': 272000, default: 200000 },
+  pruneEntityAware: true,
+  autoSkeletonNotes: false,
+  contextTaxWarnPercent: 25,
 }
 
 // 未知键必须在类型层面被拒绝：与运行时 fail-loud 校验一致。

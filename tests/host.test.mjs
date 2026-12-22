@@ -95,7 +95,7 @@ test('apply registers tools, command, state route and writes engine-state probe'
   assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'new_context', 'task_card'])
   assert.equal(host.commands.length, 1)
   assert.equal(host.commands[0].name, 'longscroll')
-  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/handoff', '/dsh-longscroll/settings', '/dsh-longscroll/state'])
+  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/handoff', '/dsh-longscroll/resume', '/dsh-longscroll/settings', '/dsh-longscroll/state'])
   const stateRoute = host.routes.find((route) => route.path === '/dsh-longscroll/state')
   assert.equal(stateRoute.kind, 'exact')
   assert.ok(host.provided.has('compaction'))

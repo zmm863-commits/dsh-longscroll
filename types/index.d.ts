@@ -59,6 +59,38 @@ export interface LongscrollConfig {
   pruneStaged?: boolean
   /** 跨会话 journal：同工作区新会话首次提示注入上一份摘要（≤1200 字、每会话一次；私密本地文件）。默认 true。 */
   crossSessionJournal?: boolean
+  /** 换窗时用最近请求/标题/文件对旧归档窗口做本地 BM25 召回，把窗口卡指针附进交接锚点。默认 true。 */
+  autoRecall?: boolean
+  /** 自动召回最多附几张旧窗卡（0..5，0=关闭）。默认 3。 */
+  autoRecallTopK?: number
+  /** 自动召回块的硬字符上限（0..6000，0=关闭）。默认 900。 */
+  autoRecallMaxChars?: number
+  /** 是否显示本地参考价的费用估算（不是账单）。默认 false。 */
+  showCostEstimate?: boolean
+  /** 缓存命中参考单价（元 / 百万 token）。默认 0.04。 */
+  costCacheReadPerM?: number
+  /** 缓存未命中/缓存写参考单价（元 / 百万 token）。默认 2。 */
+  costCacheMissPerM?: number
+  /** 输出参考单价（元 / 百万 token）。默认 8。 */
+  costOutputPerM?: number
+  /** 退化守卫：复读明显 + 轮次成熟 + 用量下限时提前换窗。默认 false。 */
+  degradationGuard?: boolean
+  /** 退化守卫生效时的提前触发比例（0..1）。默认 0.6。 */
+  degradationTriggerRatio?: number
+  /** 退化守卫要求的最少已完成轮次（turn/end 计数）。默认 15。 */
+  degradationMinTurns?: number
+  /** 退化守卫要求的最低用量比例（0..1）。默认 0.5。 */
+  degradationUsageFloor?: number
+  /** 自动压力换窗时保留最近 N token 的原文尾巴（0=关闭；0..1000000）。默认 0。 */
+  retainRecentTokens?: number
+  /** 窗口覆盖：`provider/model`、`provider` 或 `default` → 正整数 token 窗口。默认 {}。 */
+  windowTokens?: Record<string, number>
+  /** 实体感知剪枝：被后续调用取代的旧结果优先精简、当前轮引用保护。默认 true。 */
+  pruneEntityAware?: boolean
+  /** 笔记缺失/过时时在交接锚点附明确标注的机器骨架草稿（不写入 ctx_notes）。默认 false。 */
+  autoSkeletonNotes?: boolean
+  /** 上下文税（系统+工具定义占窗口）告警阈值百分比（0..100，0=关闭）。默认 25。 */
+  contextTaxWarnPercent?: number
 }
 
 /** 日志面最小结构（DSH 传入的 ctx.logger 满足）。 */

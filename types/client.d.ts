@@ -209,6 +209,22 @@ export interface LongscrollSettingsDraft {
   pruneToolResultKeepRecent: string
   pruneStaged: boolean
   crossSessionJournal: boolean
+  autoRecall: boolean
+  autoRecallTopK: string
+  autoRecallMaxChars: string
+  autoSkeletonNotes: boolean
+  showCostEstimate: boolean
+  costCacheReadPerM: string
+  costCacheMissPerM: string
+  costOutputPerM: string
+  degradationGuard: boolean
+  degradationTriggerRatio: string
+  degradationMinTurns: string
+  degradationUsageFloor: string
+  retainRecentTokens: string
+  windowTokens: string
+  pruneEntityAware: boolean
+  contextTaxWarnPercent: string
 }
 
 /** 宿主 `GET /dsh-longscroll/settings` 返回体。 */

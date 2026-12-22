@@ -344,3 +344,27 @@ test('executeLongscroll task and journal are read-only and surface readable view
   const missingJournal = await executeLongscroll(deps(), invocation({ rawInput: 'journal' }))
   assert.equal(missingJournal.kind, 'error')
 })
+
+test('parseLongscrollInput parses history limits and executeLongscroll routes history diagnostics', async () => {
+  assert.deepEqual(parseLongscrollInput('history'), { action: 'history', limit: 8 })
+  assert.deepEqual(parseLongscrollInput('history 12'), { action: 'history', limit: 12 })
+  assert.deepEqual(parseLongscrollInput('history 0'), { action: 'error' })
+  assert.deepEqual(parseLongscrollInput('history 51'), { action: 'error' })
+  assert.deepEqual(parseLongscrollInput('history abc'), { action: 'error' })
+  assert.deepEqual(parseLongscrollInput('history 2 extra'), { action: 'error' })
+
+  const calls = []
+  const out = await executeLongscroll(deps({
+    getReviewHistory: async (agent, limit) => {
+      calls.push([agent?.session?.id, limit])
+      return { text: '长卷换窗复盘：自定义复盘文本' }
+    },
+  }), invocation({ rawInput: 'history 5' }))
+  assert.equal(out.kind, 'success')
+  assert.ok(out.text.includes('自定义复盘文本'))
+  assert.deepEqual(calls, [['s1', 5]])
+
+  const missing = await executeLongscroll(deps({}), invocation({ rawInput: 'history' }))
+  assert.equal(missing.kind, 'error')
+  assert.ok(missing.text.includes('复盘入口'))
+})

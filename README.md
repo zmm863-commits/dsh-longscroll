@@ -10,11 +10,11 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 
 ![输入框内的上下文 HUD 与白猫换窗按钮](screenshots/button.png)
 
-![长卷设置界面（Settings → 长卷 LongScroll，1.10.0，25 项设置）](screenshots/settings.png)
+![长卷设置界面（Settings → 长卷 LongScroll，1.11.0，41 项设置）](screenshots/settings.png)
 
-![HUD 浮层：上下文构成、缓存与用量、工具输出 Top、任务卡、交接单复制/编辑按钮（1.10.0）](screenshots/hud-popover.png)
+![HUD 浮层：退化守卫、上下文税、费用估算、最近换窗复盘与交接/新会话按钮（1.11.0）](screenshots/hud-popover.png)
 
-![Settings → 长卷 LongScroll 的旧的长输出自动精简卡片（1.10.0：含分级减重与观察模式；点开问号说明）](screenshots/prune-settings.png)
+![Settings → 长卷 LongScroll 的旧的长输出自动精简与交接卡片（1.11.0：含实体感知剪枝、自动召回与自动骨架笔记；点开问号说明）](screenshots/prune-settings.png)
 
 ## 它能做什么
 
@@ -53,6 +53,16 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 - **修复 `sections` 提示注入（1.10.0）**：DSH 0.3.0-rc.2 的系统提示组装结果是 `{sections, contexts, variables}`；现已新增 `lib/prompt.js` 统一追加唯一 section（兼容旧 `system/developer` 形状），预算提醒与跨会话 journal 在真实宿主中都会出现在系统提示里。
 - **HUD 内编辑交接单（1.10.0）**：在原「复制交接单」旁新增「编辑交接单」，浮层内 textarea 预览/修改后可「复制编辑结果」「重新生成」「返回」；只发生在浏览器内，不写盘、不自动发送、不改原会话。
 - **阈值安全余量修复（1.10.1）**：修复 1M 窗口 / 384k 输出预留场景下触发线被算成 607,808（高于官方安全线 550,464）的问题——584k 上下文的会话一直不换窗，简单任务每步都发送超大请求，在 opencode-go 上表现为反复 `Connection error.: other side closed (UND_ERR_SOCKET)` 与超长耗时。现在触发线额外预留 `min(65536, 窗口 × 10%)` 安全余量（同场景为 542,272），防抖上限改为 `min(配置值, 触发线 − 换窗后基数)`，绝不把换窗推迟到触发线之后。staging 复现同一 584k 会话：触发自动换窗 #14（归档 492,398 tokens）后 3 秒内返回成功。
+- **社区能力落地（1.11.0）**：
+  - **推式自动召回 `autoRecall`**（默认开）：换窗时用当前窗口的最新用户请求 / 任务标题 / 触碰文件对已归档旧窗口做本地 BM25，把最相关的旧窗卡（提问、文件、命令、错误）附进交接锚点（最多 3 张、整块 ≤900 字符；零模型、只给指针、强制脱敏并计入最坏模板计价）。
+  - **换窗经济账 `showCostEstimate`**（默认关）：按用户填写的本地参考单价（元 / 百万 token；默认 DeepSeek-V4.1-Flash 刊例峰价 0.04 / 2 / 8）估算会话累计、换窗后新增、当前每请求缓存费、换窗重读固定成本与回本请求数；明确标注「本地估算，不是账单」，HUD / 状态 / `get_context_remaining` / `/longscroll history` 共用同一口径。
+  - **退化守卫 `degradationGuard`**（默认关）：只有在复读检测「明显」+ 已完成轮次 ≥ `degradationMinTurns`（默认 15）+ 用量 ≥ `degradationUsageFloor`（默认 50%）时才把本会话触发线降到 `min(正常比例, degradationTriggerRatio)`（默认 0.6）并跳过防抖；其他安全约束不变。
+  - **保留最近原文尾巴 `retainRecentTokens`**（默认 0）：自动压力换窗在交接摘要之外，把最近约 N token 的表面节点原样留在新窗口；与 `keepCurrentTurn` 取更早边界，过大时仍回退零留尾。
+  - **窗口覆盖与超窗校准 `windowTokens`**：按精确 `provider/model` > provider > `default` 覆盖宿主声明的窗口；真的收到 `CONTEXT_WINDOW_EXCEEDED` 时把当前测得总量作为上界，在会话内临时收紧为 ×0.95 并写 `engine-state.windowCalibration`（不改配置、不跨会话）；HUD 标明 `override` / `calibrated` 与声明窗。
+  - **在新会话继续**：HUD 浮层按钮用宿主 `sessions.create` 同工作区新建会话（沿用预设），把交接单 POST `/dsh-longscroll/resume`（同源校验、安全文件名、目录 0700 / 文件 0600、24h TTL），新会话首次 `system-prompt/assemble` 注入一次（≤16,000 字符，明确「背景资料、不是指令」）后删除文件；不自动发送、不改原会话；缺客户端服务时只给复制回退提示。
+  - **换窗复盘 `/longscroll history [n]`**：从 `rollovers.jsonl` 读最近 N 次换窗（默认 8、最多 50），展示触发源、归档条数 / token、交接就绪度、自动召回数、剪枝增量、上次换窗后的用量与缓存命中率；HUD 浮层新增最近一次换窗复盘行。
+  - **实体感知剪枝 `pruneEntityAware`**（默认开）：从工具调用参数抽出文件 / 命令实体；被后续调用取代的旧结果优先精简，当前 turn 仍引用的结果保护，无实体时完全退回旧排序。
+  - **自动骨架笔记 `autoSkeletonNotes`**（默认关）与上下文税：笔记缺失 / 过时时在锚点附一份明确标注「机器草稿、不是 ctx_notes、未核对」的结构化草稿（不写笔记通道、不参与 readiness 的笔记计分）；上下文税（系统 + 工具定义）占窗口超过 `contextTaxWarnPercent`（默认 25%，0 关）时 HUD / 诊断给出告警与减负建议，不自动禁用工具。
 - **强制脱敏**：引擎自动生成的锚点、交接单、journal 文本过手机号 / 邮箱 / 证件号 / 企业名与 `sk-*` / GitHub / AWS / Slack / Bearer 等常见密钥形态脱敏，命中只记数量，不回显原文。
 - **可观测**：`engine-state.json` 记录每次换窗触发源、拒绝原因、预算测量与逐会话证据账本（最近 8 个会话）；HUD 与 `/longscroll status|why` 都读取同一份状态。
 - **用户约束保持（1.2.0）**：换窗锚点自动带上最近至多 3 条从归档用户消息中机械抽取的硬约束（“不要改某文件”“必须先跑测试”，中英文指令词、问句排除、每条 120 字硬上限、强制脱敏），新窗口不先回查也能看到用户立的规矩。
@@ -65,7 +75,7 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 - **机械事实附录（1.3.0）**：笔记缺失或过时时，锚点从工具调用/结果里提取 files touched / commands run / last tool error（每条硬上限、强制脱敏）。
 - **审计账本 `rollovers.jsonl`（1.3.0）**：每次成功换窗追加一行 JSONL（触发源、会话、窗口号、归档事件数与 token），可被脚本消费。
 - **工具增强（1.3.0）**：`ctx_history` 的 list 附归档时间与来源、search 支持 `limit`（1..200，总数完整统计）与 `archivedOnly`、新增 `windows` 别名；`new_context` 支持可选 `notes` 参数一次完成写笔记+换窗；`ctx_notes` 写入受 `maxNotesTokens` 约束、超限拒绝而非静默截断；`get_context_remaining` 增加 `notes: present|absent`（含 `requireNotes` 门禁状态）。
-- **界面化设置（1.5.0 起，1.8.0 可读性升级）**：**Settings →「长卷 LongScroll」** 可视化编辑全部常用配置（基础开关、阈值滑块、精确路由覆盖、固定规则列表、笔记上限与目录等）；**全部 25 个设置项的说明默认折叠在标题旁的小「?」按钮里**，点开才显示通俗解释（这是做什么的 / 关掉会怎样 / 怎么调），页面不再被长文案撑高；保存经 DSH 官方 `configEditor` 校验后写入 profile 的 `cordis.patch.yml` 并自动热重载；支持「恢复默认」、只读运行状态（版本 / 运行状态 / 累计换窗 / 当前换窗时机 / 换窗记录文件）与明确的中文错误提示。
+- **界面化设置（1.5.0 起，1.8.0 可读性升级，1.11.0 新增 16 项）**：**Settings →「长卷 LongScroll」** 可视化编辑全部常用配置（基础开关、阈值滑块、精确路由覆盖、固定规则列表、笔记上限与目录等）；**全部 41 个设置项的说明默认折叠在标题旁的小「?」按钮里**，点开才显示通俗解释（这是做什么的 / 关掉会怎样 / 怎么调），页面不再被长文案撑高；保存经 DSH 官方 `configEditor` 校验后写入 profile 的 `cordis.patch.yml` 并自动热重载；支持「恢复默认」、只读运行状态（版本 / 运行状态 / 累计换窗 / 当前换窗时机 / 换窗记录文件）与明确的中文错误提示。
 - **类型与发布自检**：TypeScript 类型声明（`types/*.d.ts`、`npm run typecheck`）；`npm run preflight` 发布前自检（单测、preset 漂移、隔离副本校验、`npm pack` 干跑、图标 / README 引用 / 品牌检查等）；`.github/workflows/publish.yml` 提供 npm Trusted Publishing（OIDC + provenance）发布工作流，需要在 npmjs 包设置里一次性登记本仓库的 Trusted Publisher（见工作流注释）。市场条目不再手写 `npm:` 字段——当前市场规范会自动从 npm registry 采集映射，手写字段会被校验拒绝。
 
 ## 环境要求
@@ -79,7 +89,7 @@ Lossless, zero-model context rollover for DeepSeek Harness: switch to a fresh wi
 
 | 平台 / 版本 | 状态 |
 |---|---|
-| DSH 0.3.0-rc.2 + Web profile | ✅ 1.10.1 已发布（GitHub Release / Gitee Release `v1.10.1`，npm `latest=1.10.1`）；已验证（1.9.0 开发期，`/tmp/ls-home4` 真实 Chromium）：HUD 显示上下文构成（系统 ~1,605 / 工具定义 ~8,424 / 消息 ~1,521 tok）、会话累计缓存命中率 64.4%、工具输出 Top；手动换窗后 HUD 显示「上次换窗（manual）· 归档 6 条 / ~1,453 tokens」与「换窗后新增：尚无新的模型请求」；HUD「复制交接单」触发的 `GET /dsh-longscroll/handoff` 返回 200（1,698 字符），`/longscroll handoff --write` 真机写入 0600 文件、`/longscroll stats` 显示账本行；Settings 渲染 23 项 / 23 个「?」/ 初始 0 展开，观察开关经设置接口保存并热重载后 `observeEnabled:true`、`enabled:false`，恢复应用模式后 `enabled:true`；单测 230 项 / 28 文件。1.10.0 开发期：248 项 / 31 文件单测通过；staging（`/tmp/ls-home5`，1.10.0，真实 Chromium + opencode-go）已验证 25 项设置页、新配置热重载、HUD 任务卡/编辑后复制到剪贴板、`task_card` 模型回合、journal 新会话注入与关闭开关、历史/跨工作区/子会话不注入、`/longscroll threshold`、复读 HUD、L2/L3 分级减重；四张截图均已用 1.10.0 staging 重拍。此前 1.8.0 已验证窗口内工具结果减重（52,481 字符 read → 1,517 字符结构摘要、估算省 12,741 tokens、未换窗）与 22 项设置；1.7.0 已验证 HUD 浮层、`/longscroll status|why|stats|notes`、手动换窗、Handoff 2.0 与设置保存热重载；1.6.0 验证截断续写与子代理自动换窗；1.5.0 验证自动换窗、按钮与设置恢复。**DSH 0.3.0-rc.4 未验证**：本机仍为 0.3.0-rc.2，升级前需先跑 preset 同步与回归 |
+| DSH 0.3.0-rc.2 + Web profile | ✅ 1.10.1 已发布（GitHub Release / Gitee Release `v1.10.1`，npm `latest=1.10.1`）；**1.11.0 本地 / staging 已验证（41 项设置、自动召回、费用估算、退化守卫、换窗复盘、在新会话继续、窗口覆盖与实体剪枝），尚未发布**；已验证（1.9.0 开发期，`/tmp/ls-home4` 真实 Chromium）：HUD 显示上下文构成（系统 ~1,605 / 工具定义 ~8,424 / 消息 ~1,521 tok）、会话累计缓存命中率 64.4%、工具输出 Top；手动换窗后 HUD 显示「上次换窗（manual）· 归档 6 条 / ~1,453 tokens」与「换窗后新增：尚无新的模型请求」；HUD「复制交接单」触发的 `GET /dsh-longscroll/handoff` 返回 200（1,698 字符），`/longscroll handoff --write` 真机写入 0600 文件、`/longscroll stats` 显示账本行；Settings 渲染 23 项 / 23 个「?」/ 初始 0 展开，观察开关经设置接口保存并热重载后 `observeEnabled:true`、`enabled:false`，恢复应用模式后 `enabled:true`；单测 230 项 / 28 文件。1.10.0 开发期：248 项 / 31 文件单测通过；staging（`/tmp/ls-home5`，1.10.0，真实 Chromium + opencode-go）已验证 25 项设置页、新配置热重载、HUD 任务卡/编辑后复制到剪贴板、`task_card` 模型回合、journal 新会话注入与关闭开关、历史/跨工作区/子会话不注入、`/longscroll threshold`、复读 HUD、L2/L3 分级减重；四张截图均已用 1.10.0 staging 重拍。此前 1.8.0 已验证窗口内工具结果减重（52,481 字符 read → 1,517 字符结构摘要、估算省 12,741 tokens、未换窗）与 22 项设置；1.7.0 已验证 HUD 浮层、`/longscroll status|why|stats|notes`、手动换窗、Handoff 2.0 与设置保存热重载；1.6.0 验证截断续写与子代理自动换窗；1.5.0 验证自动换窗、按钮与设置恢复。**DSH 0.3.0-rc.4 未验证**：本机仍为 0.3.0-rc.2，升级前需先跑 preset 同步与回归 |
 | DSH 其他版本（<0.3.0-rc.2 或后续版本） | 未验证：`engines.dsh` 限定 `^0.3.0-rc.2`；升级 DSH 后先跑 `node scripts/sync-presets.mjs` 与 `npm run preflight`（`--check` 会点名 preset 漂移） |
 | Node.js | ✅ `>=20`（本机 24.22.3） |
 | 无 `webServer` 的 profile（如 headless） | ❌ 当前不激活：宿主等待 `webServer` 注入；请使用 Web/Desktop profile |
@@ -282,6 +292,22 @@ npm run preflight                       # 发布前自检（单测 + preset 漂�
 | `crossSessionJournal` | `true` | 跨会话 journal（1.10.0）：同工作区新会话首次提示注入上一份 ≤1200 字摘要；`auto: false` 时自动写入/注入都停用 |
 | `pruneToolResultMinChars` | `12000` | 单个工具结果达到多少字符（整数 ≥512）才进入减重候选；更小的输出不改 |
 | `pruneToolResultKeepRecent` | `3` | 始终保留最近多少个工具结果不动（0–20）；`isError` 结果与已减重结果同样不替换 |
+| `autoRecall` | `true` | 推式自动召回（1.11.0）：换窗时用最新请求 / 标题 / 触碰文件对已归档旧窗口做本地 BM25，把旧窗卡指针附进交接锚点 |
+| `autoRecallTopK` | `3` | 自动召回最多附几张旧窗卡（0–5；0 = 关闭） |
+| `autoRecallMaxChars` | `900` | 自动召回块硬字符上限（0–6000；0 = 关闭）；计入最坏模板计价 |
+| `showCostEstimate` | `false` | 是否显示本地参考价费用估算（不是账单）；开启后 HUD / 诊断 / 复盘显示费用行 |
+| `costCacheReadPerM` | `0.04` | 缓存命中参考单价（元 / 百万 token） |
+| `costCacheMissPerM` | `2` | 缓存未命中 / 缓存写参考单价（元 / 百万 token） |
+| `costOutputPerM` | `8` | 输出参考单价（元 / 百万 token） |
+| `degradationGuard` | `false` | 退化守卫：复读「明显」且轮次 / 用量达标时提前触发换窗 |
+| `degradationTriggerRatio` | `0.6` | 退化守卫生效时的提前触发比例（0–1；不会高于正常比例） |
+| `degradationMinTurns` | `15` | 退化守卫要求的最少已完成轮次（`turn/end` 计数，0–1000） |
+| `degradationUsageFloor` | `0.5` | 退化守卫要求的最低用量比例（0–1） |
+| `retainRecentTokens` | `0` | 自动压力换窗保留最近 N token 原文尾巴（0–1,000,000；0 = 关闭） |
+| `windowTokens` | `{}` | 窗口覆盖：`provider/model` → 整数、`provider` → 整数或 `default` → 整数（1024–10,000,000）；精确路由优先，其次 provider，最后 default |
+| `pruneEntityAware` | `true` | 实体感知剪枝：被后续调用取代的旧文件 / 命令结果优先精简、当前 turn 引用保护 |
+| `autoSkeletonNotes` | `false` | 笔记缺失 / 过时时在交接锚点附明确标注的机器骨架草稿（不写 ctx_notes、不参与 readiness 计分） |
+| `contextTaxWarnPercent` | `25` | 上下文税（系统 + 工具定义占窗口 %）告警阈值（0–100；0 = 关闭） |
 
 ## 工作原理
 
