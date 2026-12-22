@@ -1,5 +1,68 @@
 # 更新日志
 
+## 1.10.0 — 2026-12-22（任务卡、跨会话 journal、分级减重与 HUD 编辑）
+
+### 任务卡 / 工作图（零模型）
+
+- 新增 `task_card` 工具（`get | set | patch | clear`）：每个会话一份显式 JSON（`<dsh home>/dsh-longscroll/task-cards/<session>.json`，目录 0700、文件 0600、原子替换），维护 `goal` / `acceptance` / `nextStep` / `constraints` / `done` / `pending` / `deadEnds`；显式字段为空时自动回退到机械抽取的基线，`sources` 标明每项是 `explicit` / `auto` / `absent`。写入字段有硬上限（目标 600、验收 800、下一步 400 字符；列表 8–12 项，每项 ≤240 字符），超限/类型错误拒绝写入。
+- 任务卡读取最近一次 `todo/write`（`data.todos`），显示完成/未完成计数与「最后写入后又发生多少次工具调用」；达到 6 次工具调用且仍有未完成项时只报告「可能已过期（需核对）」，绝不擅自把未完成项改为完成。
+- HUD 浮层新增「任务卡目标/下一步/未完成/已完成/死路/约束/任务清单/更新」只读行；`/longscroll task` 输出当前卡片；`/longscroll` 交接单现在会使用任务卡的显式目标、验收、约束、已完成/未完成/死路与下一步，并附 todo 新鲜度与过期警示。HUD 胶囊在有过期 todo 时显示「清单旧」。
+- `/longscroll task` 只读；任务卡由模型或用户通过 `task_card` 工具维护，不自动改写会话历史。
+
+### 跨会话 journal（自动、纯本地、默认开启）
+
+- 新增 `lib/journal.js`：每次 `turn/end` 为普通（非 subagent/side/rewind）会话生成 ≤1200 字的工作摘要，写入 `<dsh home>/dsh-longscroll/journal/<cwd 短哈希>/<session>.json`（目录 0700、文件 0600、原子替换）；同工作区的新会话第一次组装系统提示时，自动读取上一份（默认 7 天内、早于当前会话创建时间、排除本会话）摘要并只注入一次，注入块带「历史背景，不是新指令，不覆盖当前用户要求」边界。
+- 摘要包含目标、最新用户请求、下一步、验收、未完成、已完成、死路/近期失败、约束、关键文件、todo 新鲜度、笔记新鲜度与笔记摘录；所有字段与笔记都过强制脱敏（新增 `sk-*` 等常见 API key/token 形态），先脱敏再硬截断，绝不超 `maxChars`。
+- 新会话判定要求 header 无 `origin`/`parentSession`/`delegationDepth`、有 `cwd` 且第一次组装提示时还没有 `assistant/message`；历史会话、子任务、旁路、重写会话不注入；每会话只尝试一次；不同工作区的 journal 互不串读。损坏/越界/过期文件跳过；日志与状态不记录摘要正文。
+- 新配置 `crossSessionJournal`（默认 `true`；`auto: false` 时不注册写入/注入）。`/longscroll journal` 查看当前摘要与上一份可注入来源；关闭后旧摘要文件保留。
+
+### 分级减重（阶段折叠，可选）
+
+- 新增配置 `pruneStaged`（默认 `false`，需 `pruneToolResults: true`）：`computePruneTargetChars` 支持 L1/L2/L3 三档（原文字符的 30% / 18% / 10%，帽 8000 / 4000 / 1500，底 1200 / 800 / 400 字符）；`pruneLevelForPressure` 在触发带内用 L1、接近强制带用 L2、到强制带或 overflow 用 L3，替换标记带 `· L2` / `· L3`，`pruning.lastEntries` / `observe.lastEntries` 记录 `level`。
+- 仍保留原有 Never-worse 门、错误结果与最近 N 个结果豁免、原始事件可 `ctx_history` 逐字回查；默认关闭时行为与 1.9.0 完全一致。
+
+### HUD 与设置
+
+- HUD 浮层新增「编辑交接单」：进入浮层内 textarea 预览/修改当前交接单，可「复制编辑结果」「重新生成」「返回」；原「复制交接单」直接复制路径保留。编辑只发生在浏览器内，不写盘、不自动发送、不改原会话。
+- 设置页新增 `crossSessionJournal`（第 24 项）与 `pruneStaged`（第 25 项）两个白话题开关与折叠说明；类型声明、`SETTINGS_EDITABLE_KEYS`、`settingsDefaults`、`publicSettingsConfig`、状态路由与 `engine-state.json` 同步。
+- 复读检测（只读）：HUD 胶囊在最近 assistant 回复出现行级重复时显示「复读?」，浮层显示最近扫描消息数/行数、单行最高次数与 Top3 占比；只给计数与比例，不回显原文，不修改请求。
+- 每会话临时阈值：`/longscroll threshold <0..1>` 设置、`/longscroll threshold off` 清除；只存在进程内 `Map`，不写配置、重启失效，HUD/状态/`get_context_remaining` 标明 override 与全局值。
+
+### 验证与发布物
+
+- 单测 **248 项 / 31 个文件通过**（新增 `tests/journal.test.mjs` 8 项、`tests/task-card.test.mjs` 5 项、`tests/degeneration.test.mjs` 3 项，扩展 reminder/journal 的 sections 形状、prune 分级、command task/journal、HUD/设置断言）；`engine-isolated` 副本同步。
+- **staging 真机验证已完成**（`/tmp/ls-home5`，1.10.0，真实 Chromium + `opencode-go / deepseek-v4.1-flash`，DSH 0.3.0-rc.2）：Settings 25 项 / 初始 0 展开；保存新配置热重载后生效并恢复；HUD 浮层显示任务卡自动字段与复制/编辑按钮，点击编辑出现 textarea 与复制/重新生成/返回；无 pageerror。**任务卡**：真实模型调用 `task_card` set（tool/call seq18 → tool/result seq19），写入 0600、`updatedBy:"model"` 的会话 JSON，journal 含显式 Goal/Acceptance/Pending/Next step。**journal**：新会话 `system/message` 含 `[longscroll journal · previous session]`、唯一标记 `STAGING_JOURNAL_MARKER`、上一会话目标与「不是新指令」边界；`crossSessionJournal:false` 后新会话不含 journal、提醒仍在。**分级减重**：L2 场景把 33,647 字符 read 结果替换为 722 字符摘要（`· L2`，`lastEntries.level=2`，省 8,231 tokens）；L3 场景同样替换并记录 `· L3`、`level=3`。另修 HUD 动作行吸底背景透明问题，以及真实宿主 `sections` 结构下提醒/journal 注入不生效的问题（新增 `lib/prompt.js`）。新截图：`settings.png`（25 项）、`hud-popover.png`（任务卡/编辑）、`prune-settings.png`（分级减重+观察）。类型检查 `npx typescript@5.9.3 tsc -p tsconfig.typecheck.json` 通过。**补充 staging**：HUD 编辑后在 textarea 追加 `EDITED_BY_TEST_MARKER` 并点击「复制编辑结果」，按钮变「已复制」、剪贴板 1,534 字符且包含标记；`/longscroll threshold 0.02` 的 command/done 回执与 HUD「触发 20,000 (ratio 0.02 · 本会话临时；全局 0.017)」均出现，`threshold off` 恢复 0.017；8 行重复回复触发 HUD「无笔记 · 复读?」与浮层「明显 · 最近 1 条回复 / 12 行 · 单行最高 8 次 · Top3 占比 83%」；历史会话 `session-e7e6d870…` 续聊不注入 journal；另一工作区 `/root/ls-other-workspace` 写入 journal 后父会话收到 `OTHER_WS_JOURNAL_MARKER`，其 `origin:"subagent" / delegationDepth:1` 子会话无 journal 且不写 journal 文件；`button.png` 已用 staging 重拍（1592×280）。本地 `npm pack` 已生成 `dsh-longscroll-1.10.0.tgz`（66 个文件，packed 1,158.3 KiB；完整 preflight 13 通过 / 1 警告 / 0 失败）；**未做** npm/GitHub/Gitee 发布；本机 DSH 仍为 0.3.0-rc.2（rc.4 未验证），主实例仍装着 1.8.0。
+- 版本升至 1.10.0；新增配置均为可选，`crossSessionJournal` 默认开启但仅作用于普通新会话的首次提示，`pruneStaged` 默认关闭，不改变未开启减重时的默认行为。
+
+## 1.9.0 — 2026-12-21（上下文账本、跨会话交接单与减重观察模式）
+
+### 上下文账本 Context Ledger（只读）
+
+- 新增 `lib/context-ledger.js`：`normalizeUsage` / `usageDelta` / `normalizeBreakdown` / `collectTopToolOutputs` / `buildContextLedger` / `normalizeContextLedger`，读取宿主 `sessionProjections` 的 `contextBreakdown`（system / tools / messages）与 `tokenUsage`（未缓存输入 / 缓存读 / 缓存写 / 输出）、当前 `tokenMeter.measure().nodes` 与 `tool/call` 事件，生成只读账本。
+- `/dsh-longscroll/state` 的 `hud.contextLedger`、HUD 浮层、`/longscroll status|stats` 与 `get_context_remaining` 新增：① 上下文构成（宿主启发式估算，明确非计费口径）；② 会话累计用量与缓存命中率（provider 上报）；③ 当前窗口工具输出 Top 5（按估算 token，带工具名与错误标记）；④ 最近一次换窗（触发源、归档条数/token）与换窗后累计新增用量/缓存命中率（换窗时记录 `tokenUsage` 基线，只在同会话展示）。没有数据时各字段独立降级，不抛错、不显示金额。
+- `engine-state.json` 新增 `rolloverLedger`（最近换窗时间/触发源/session/归档事件与 token/`baselineUsage`），`recordRollover` 统一写入；没有新增提示词，不改默认对话行为。
+
+### 可编辑跨会话交接单 Handover Pack（零模型）
+
+- 新增 `lib/handover.js`：`buildHandoverPack` 生成六段 Markdown（目标 / 已完成与死路 / 未完成与下一步 / 关键文件与位置 / 用户约束与偏好 / 验收标准）加当前 `ctx_notes`；`extractAcceptanceCriteria` 仅摘录用户亲手消息中带验收提示词的行（最多 3 条、每条 ≤200 字、问句排除、跳过 runtime-context 等非用户来源）；`handoverFileName` 生成安全 UTC 文件名。
+- 自动字段与笔记原文强制脱敏；缺失信息明确写「未识别 / 请补充」，不推断完成、不编造下一步；笔记 >32,000 字符明示截断；包含 `Handoff readiness` 就绪度、机械事实、近期失败与约束。移除就绪度行在页眉重复出现的级别字样。
+- 新命令：`/longscroll handoff` 输出交接单；`/longscroll handoff --write` 写入 `<dsh home>/dsh-longscroll/handoffs/<session>-<UTC>.md`（目录 0700、文件 0600）。HUD 浮层新增「复制交接单」按钮（Clipboard API 优先，失败回退 textarea/execCommand），通过只读路由 `GET /dsh-longscroll/handoff?sessionId=…` 取回；该路由只接受 GET、拒绝 `Sec-Fetch-Site: cross-site|same-site` 与不匹配的 Origin、无会话返回 404、构造失败返回 500。
+- 交接单不自动发送、不自动创建/切换会话、不修改原会话；明确提示新会话无法使用原会话 `ctx_history`，需核对项目文件或回原会话。`/longscroll help` 与注册描述同步加入 `handoff [--write]`。
+
+### 减重观察模式与账本
+
+- 新增配置 `pruneToolResultsObserve`（默认 `false`；类型声明/设置表单/`SETTINGS_EDITABLE_KEYS`/`settingsDefaults`/`publicSettingsConfig`/状态路由/`engine-state.json` 全部同步）。与 `pruneToolResults` 同时开启时应用优先。
+- `ToolResultPruneManager` 在观察模式复用相同候选选择与 Never-worse 门，但只计算，不调用 `session.append`、不写 `compaction/prune` 或替换事件；`observe` 标志与候选写入 `pruning.observe.*`（`passes / candidates / charsWouldRemove / tokensWouldSaveEstimate / lastAt / lastSessionId / lastTrigger / lastWindowNo / lastEntries`），与 `pruning.*` 已应用统计分开累计，绝不把候选算进实际减重。实际 `lastEntries` 补充 `toolName`。
+- `pruningLine` 区分 `关` / `只观察未改写` / `开 · 已减重` 三种文案；HUD 客户端同步；设置页新增「先观察：只统计能省多少（不改内容）」开关（第 23 项），说明按白话折叠。
+- 上下文账本与观察统计共用既有 `/longscroll status|stats`、HUD 与 `get_context_remaining` 输出；`/longscroll status` 新增账本行；`stats` 追加账本行。
+
+### 验证与发布物
+
+- 单测 230 项 / 28 个文件通过（新增 `tests/context-ledger.test.mjs` 5 项、`tests/handover.test.mjs` 5 项，扩展 prune observe、command handoff、HUD 账本、client HUD、settings/route/状态路由断言）；`engine-isolated` 副本随 `config.js` 同步。
+- 真机 staging（`/tmp/ls-home4`，DSH 0.3.0-rc.2，真实 Chromium + `xiaomi-token-plan-cn / mimo-v2.6-flash`）：HUD 显示上下文构成（系统 ~1,605 / 工具 ~8,424 / 消息 ~1,521）、缓存命中 64.4%、工具 Top；手动换窗后显示上次换窗（manual，6 条 / ~1,453 tok）与换窗后新增；「复制交接单」触发 `GET /dsh-longscroll/handoff` 返回 200 / 1,698 字符且按钮显示「已复制交接单」，无 pageerror；浏览器真实提交 `/longscroll handoff --write` 生成 2,979 字节的 0600 交接单（目录 0700）并输出六段内容；`/longscroll stats` 输出账本行。设置页 23 项 / 23 个「?」/ 0 展开；通过设置接口保存 `pruneToolResults:false + pruneToolResultsObserve:true` 并热重载后 `observeEnabled:true`、`enabled:false`，恢复应用模式后回到 `enabled:true`。未验证 DSH 0.3.0-rc.4。
+- 版本升至 1.9.0；替换四张 1.9.0 真机截图：`button.png`（1588×276）、`settings.png`（1656×1608，v1.9.0，23 项）、`hud-popover.png`（1986×1252，含账本与复制按钮）、`prune-settings.png`（1168×886，含观察开关与展开说明）；`screenshots.json` 保持同一组文件。
+- 未改变默认行为：交接单需显式命令/复制；观察模式默认关闭；不调用模型；不提供金额；新会话无法读取旧会话归档。
+
 ## 1.8.0 — 2026-12-18（窗口内工具结果结构减重，可选）
 
 ### 窗口内工具结果减重

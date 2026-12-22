@@ -132,9 +132,9 @@ function settingsRoute(host) {
 test('settings pure helpers: defaults, public view and patch shape', () => {
   const defaults = settingsDefaults()
   assert.deepEqual(Object.keys(defaults).sort(), [
-    'auto', 'autoContinue', 'continueOnTruncation', 'enabled', 'fallbackBufferTokens', 'inlineNotes', 'keepCurrentTurn',
+    'auto', 'autoContinue', 'continueOnTruncation', 'crossSessionJournal', 'enabled', 'fallbackBufferTokens', 'inlineNotes', 'keepCurrentTurn',
     'maxConsecutiveRecoveries', 'maxNotesTokens', 'maxToolOutputTokens', 'maxTruncatedContinues', 'minAddedTokens',
-    'pinnedConstraints', 'providerThresholds', 'pruneToolResultKeepRecent', 'pruneToolResultMinChars', 'pruneToolResults', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens',
+    'pinnedConstraints', 'providerThresholds', 'pruneStaged', 'pruneToolResultKeepRecent', 'pruneToolResultMinChars', 'pruneToolResults', 'pruneToolResultsObserve', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens',
   ])
   assert.equal(defaults.thresholdRatio, DEFAULT_THRESHOLD_RATIO)
   assert.equal(defaults.minAddedTokens, DEFAULT_MIN_ADDED_TOKENS)
@@ -144,7 +144,7 @@ test('settings pure helpers: defaults, public view and patch shape', () => {
   defaults.pinnedConstraints.push('mutated')
   assert.deepEqual(settingsDefaults().providerThresholds, { 'kiro-vision': 0.75 })
   assert.deepEqual(settingsDefaults().pinnedConstraints, [])
-  assert.deepEqual([...SETTINGS_EDITABLE_KEYS].sort(), ['auto', 'autoContinue', 'continueOnTruncation', 'enabled', 'fallbackBufferTokens', 'inlineNotes', 'keepCurrentTurn', 'maxConsecutiveRecoveries', 'maxNotesTokens', 'maxToolOutputTokens', 'maxTruncatedContinues', 'minAddedTokens', 'notesDir', 'pinnedConstraints', 'providerThresholds', 'pruneToolResultKeepRecent', 'pruneToolResultMinChars', 'pruneToolResults', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens'])
+  assert.deepEqual([...SETTINGS_EDITABLE_KEYS].sort(), ['auto', 'autoContinue', 'continueOnTruncation', 'crossSessionJournal', 'enabled', 'fallbackBufferTokens', 'inlineNotes', 'keepCurrentTurn', 'maxConsecutiveRecoveries', 'maxNotesTokens', 'maxToolOutputTokens', 'maxTruncatedContinues', 'minAddedTokens', 'notesDir', 'pinnedConstraints', 'providerThresholds', 'pruneStaged', 'pruneToolResultKeepRecent', 'pruneToolResultMinChars', 'pruneToolResults', 'pruneToolResultsObserve', 'requireNotes', 'routeThresholds', 'thresholdRatio', 'thresholdTokens'])
 
   const view = publicSettingsConfig({
     enabled: true,
@@ -167,8 +167,11 @@ test('settings pure helpers: defaults, public view and patch shape', () => {
     thresholdTokens: 0,
     notesDir: '/ignored',
     pruneToolResults: true,
+    pruneToolResultsObserve: true,
     pruneToolResultMinChars: 2048,
     pruneToolResultKeepRecent: 4,
+    crossSessionJournal: false,
+    pruneStaged: true,
     retainRatio: 0.1,
   }, '/effective/notes')
   assert.equal(view.notesDir, '/effective/notes')
@@ -180,8 +183,11 @@ test('settings pure helpers: defaults, public view and patch shape', () => {
   assert.equal(view.maxTruncatedContinues, 4)
   assert.equal(view.inlineNotes, true)
   assert.equal(view.pruneToolResults, true)
+  assert.equal(view.pruneToolResultsObserve, true)
   assert.equal(view.pruneToolResultMinChars, 2048)
   assert.equal(view.pruneToolResultKeepRecent, 4)
+  assert.equal(view.crossSessionJournal, false)
+  assert.equal(view.pruneStaged, true)
   assert.equal('retainRatio' in view, false)
 
   assert.throws(() => validateSettingsPatchShape(null), /必须是对象/)
@@ -217,7 +223,7 @@ test('apply registers the settings route; GET returns current config, defaults, 
   const editor = makeEditor({ requireNotes: true })
   const host = makeHost({ editor })
   apply(host.ctx, { requireNotes: true, thresholdRatio: 0.7 })
-  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/settings', '/dsh-longscroll/state'])
+  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/handoff', '/dsh-longscroll/settings', '/dsh-longscroll/state'])
   const route = settingsRoute(host)
   assert.ok(route)
   assert.equal(route.kind, 'exact')
@@ -384,8 +390,8 @@ test('settings route registration failures and missing webServer are contained a
 
   const onlySettingsThrow = makeHost({ editor: makeEditor({}), throwSettingsRegister: true })
   assert.doesNotThrow(() => apply(onlySettingsThrow.ctx, {}))
-  assert.equal(onlySettingsThrow.routes.length, 1)
-  assert.equal(onlySettingsThrow.routes[0].path, '/dsh-longscroll/state')
+  assert.equal(onlySettingsThrow.routes.length, 2)
+  assert.deepEqual(onlySettingsThrow.routes.map((route) => route.path).sort(), ['/dsh-longscroll/handoff', '/dsh-longscroll/state'])
   assert.ok(onlySettingsThrow.logs.some(([level, line]) => level === 'warn' && line.includes('settings route registration failed')))
 })
 

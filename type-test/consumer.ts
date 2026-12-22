@@ -39,6 +39,8 @@ const config: LongscrollConfig = {
   keepCurrentTurn: true,
   pinnedConstraints: ['不要改动配置文件'],
   maxNotesTokens: 4000,
+  pruneStaged: true,
+  crossSessionJournal: true,
 }
 
 // 未知键必须在类型层面被拒绝：与运行时 fail-loud 校验一致。

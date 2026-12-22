@@ -157,3 +157,19 @@ test('attachReminder embeds the concrete checklist and budget numbers in real pa
   assert.ok(grace.system.includes('LOW CONTEXT (20000 tokens remaining; window 100000)'))
   assert.ok(grace.system.includes('Write concrete handoff content into ctx_notes NOW'))
 })
+
+test('attachReminder injects into the DSH 0.3 sections shape when system/developer are absent', async () => {
+  const { run } = setup()
+  const base = { sections: [{ name: 'base', order: 0, text: 'BASE' }], contexts: [], variables: {} }
+  const first = await run(base)
+  assert.ok(Array.isArray(first.sections))
+  const section = first.sections.find((item) => item.name === 'longscroll-reminder')
+  assert.ok(section)
+  assert.equal(section.interpolate, false)
+  assert.ok(section.order > 0)
+  assert.ok(section.text.includes('[dsh-longscroll] This session runs'))
+  assert.equal(first.sections[0].text, 'BASE')
+  // Same session second call: briefing is not duplicated; base remains unchanged.
+  const second = await run(base)
+  assert.equal(second.sections.find((item) => item.name === 'longscroll-reminder'), undefined)
+})

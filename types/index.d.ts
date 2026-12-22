@@ -49,10 +49,16 @@ export interface LongscrollConfig {
   maxNotesTokens?: number
   /** 窗口内工具结果减重开关（需 auto=true 且长卷引擎接管压缩）。默认 false。 */
   pruneToolResults?: boolean
+  /** 只观察候选与估算节省，不改写请求（需 auto=true；与 pruneToolResults 同时开时以后者为准）。默认 false。 */
+  pruneToolResultsObserve?: boolean
   /** 单个工具结果达到多少字符才进入减重候选（整数 ≥512）。默认 12000。 */
   pruneToolResultMinChars?: number
   /** 始终保留最近多少个工具结果不动（0..20）。默认 3。 */
   pruneToolResultKeepRecent?: number
+  /** 分级减重（阶段折叠）：接近强制带/溢出时用更深的折叠级别；需 pruneToolResults=true。默认 false。 */
+  pruneStaged?: boolean
+  /** 跨会话 journal：同工作区新会话首次提示注入上一份摘要（≤1200 字、每会话一次；私密本地文件）。默认 true。 */
+  crossSessionJournal?: boolean
 }
 
 /** 日志面最小结构（DSH 传入的 ctx.logger 满足）。 */

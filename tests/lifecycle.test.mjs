@@ -133,9 +133,9 @@ async function callRoute(route, { method = 'GET', url = '/dsh-longscroll/state' 
 test('auto=false still mounts tools, command, state route and engine but disarms every automatic handler', async () => {
   const host = makeHost()
   apply(host.ctx, { auto: false })
-  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining'])
+  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'task_card'])
   assert.equal(host.commands.length, 1)
-  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/settings', '/dsh-longscroll/state'])
+  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/handoff', '/dsh-longscroll/settings', '/dsh-longscroll/state'])
   assert.equal(host.provided.has('compaction'), true)
   for (const event of ['agent/pre-step', 'agent/request-error', 'system-prompt/assemble', 'session/event']) {
     assert.equal(host.hasHandler(event), false, `${event} must not be armed when auto=false`)
@@ -149,7 +149,7 @@ test('auto=false still mounts tools, command, state route and engine but disarms
 test('auto=true arms all handlers and the zero-output recovery watcher', () => {
   const host = makeHost()
   apply(host.ctx, {})
-  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'new_context'])
+  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'new_context', 'task_card'])
   for (const event of ['agent/pre-step', 'agent/request-error', 'system-prompt/assemble', 'session/event']) {
     assert.equal(host.hasHandler(event), true, `${event} should be armed when auto=true`)
   }
@@ -162,7 +162,9 @@ test('autoContinue=false keeps the rollover/reminder handlers but skips the cont
   assert.equal(host.hasHandler('agent/pre-step'), true)
   assert.equal(host.hasHandler('agent/request-error'), true)
   assert.equal(host.hasHandler('system-prompt/assemble'), true)
-  assert.equal(host.hasHandler('session/event'), false)
+  assert.equal(host.hasHandler('session/event'), true, 'journal writer listens to session/event')
+  assert.equal(host.hasHandler('agent/assistant-stream'), false)
+  assert.equal(host.hasHandler('agent/turn-stopping'), false)
   assert.ok(!host.logs.some(([, line]) => line.includes('zero-output recovery armed')))
   assert.equal(readState().continuation.recoveries, 0)
 })
@@ -171,7 +173,7 @@ test('profiles without a webServer still mount the plugin and skip the button ro
   const host = makeHost({ webServer: 'missing' })
   assert.doesNotThrow(() => apply(host.ctx, {}))
   assert.equal(host.routes.length, 0)
-  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'new_context'])
+  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'new_context', 'task_card'])
   assert.ok(host.logs.some(([level, line]) => level === 'info' && line.includes('no webServer service')))
   const state = readState()
   assert.equal(state.engineMounted, true)
@@ -182,7 +184,7 @@ test('a throwing webServer.register is contained: tools survive, the route is sk
   const host = makeHost({ webServer: 'throws' })
   assert.doesNotThrow(() => apply(host.ctx, {}))
   assert.equal(host.routes.length, 0)
-  assert.equal(host.tools.length, 4)
+  assert.equal(host.tools.length, 5)
   assert.ok(host.logs.some(([level, line]) => level === 'warn' && line.includes('route registration failed')))
   assert.equal('stateRouteError' in readState(), false)
 })
@@ -190,7 +192,7 @@ test('a throwing webServer.register is contained: tools survive, the route is sk
 test('a synchronous state-route effect failure is captured in engine-state while the rest of the plugin still mounts', () => {
   const host = makeHost({ throwEffectLabel: 'button state route' })
   assert.doesNotThrow(() => apply(host.ctx, {}))
-  assert.equal(host.tools.length, 4)
+  assert.equal(host.tools.length, 5)
   assert.equal(host.commands.length, 1)
   const state = readState()
   assert.equal(typeof state.stateRouteError, 'string')
@@ -215,7 +217,7 @@ test('the state route enforces GET + sessionId, reports unknown sessions fail-op
   const occupied = makeHost()
   occupied.provided.set('compaction', {})
   apply(occupied.ctx, {})
-  assert.equal(occupied.tools.length, 3)
+  assert.equal(occupied.tools.length, 4)
   assert.equal(occupied.hasHandler('agent/pre-step'), false)
   const response = await callRoute(occupied.routes.find((route) => route.path === '/dsh-longscroll/state'), { method: 'GET', url: '/dsh-longscroll/state?sessionId=any' })
   assert.equal(response.status, 200)

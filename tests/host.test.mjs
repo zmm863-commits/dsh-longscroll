@@ -92,10 +92,10 @@ function resRecorder() {
 test('apply registers tools, command, state route and writes engine-state probe', async () => {
   const host = makeHost()
   apply(host.ctx, {})
-  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'new_context'])
+  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'new_context', 'task_card'])
   assert.equal(host.commands.length, 1)
   assert.equal(host.commands[0].name, 'longscroll')
-  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/settings', '/dsh-longscroll/state'])
+  assert.deepEqual(host.routes.map((route) => route.path).sort(), ['/dsh-longscroll/handoff', '/dsh-longscroll/settings', '/dsh-longscroll/state'])
   const stateRoute = host.routes.find((route) => route.path === '/dsh-longscroll/state')
   assert.equal(stateRoute.kind, 'exact')
   assert.ok(host.provided.has('compaction'))
@@ -127,7 +127,7 @@ test('apply yields politely when the compaction slot is already occupied', async
   host.provided.set('compaction', {})
   apply(host.ctx, {})
   // new_context is only registered when the rollover engine owns the slot.
-  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining'])
+  assert.deepEqual(host.tools.map((t) => t.name).sort(), ['ctx_history', 'ctx_notes', 'get_context_remaining', 'task_card'])
   const state = JSON.parse(await readFile(join(HOME, 'dsh-longscroll', 'engine-state.json'), 'utf8'))
   assert.equal(state.engineMounted, false)
   assert.equal(state.slotHolder, 'fake-holder')

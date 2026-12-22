@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { resolveConfig } from '../lib/config.js'
 import {
   MIN_SAVED_TOKENS,
+  PRUNE_LEVELS,
   PRUNE_MARKER_START,
   ToolResultPruneManager,
   buildPruneMarker,
@@ -13,6 +14,7 @@ import {
   measureTextChars,
   planPruneCandidates,
   pruneContentBlocks,
+  pruneLevelForPressure,
   summarizeToolText,
 } from '../lib/prune.js'
 
@@ -384,4 +386,84 @@ test('manager prunes current-turn results after older ones and reports progress 
   function indicateThreshold(value) {
     return value.thresholdTokens > 0 && value.targetTokens <= value.thresholdTokens
   }
+})
+
+test('observe mode reports candidates and would-be savings without mutating the session; apply wins when both are on', async () => {
+  const entries = [
+    { data: { ...toolResultEvent(1, bigLines('old', 160)).data } },
+    { data: { ...toolResultEvent(2, bigLines('recent', 160)).data } },
+  ]
+  const observe = makeManager({
+    entries,
+    cfgOverrides: { pruneToolResults: false, pruneToolResultsObserve: true, pruneToolResultKeepRecent: 1 },
+  })
+  assert.equal(observe.manager.enabled(), true)
+  const info = await observe.manager.maybePrune({ session: observe.session }, {})
+  assert.ok(info)
+  assert.equal(info.observe, true)
+  assert.equal(info.resultsPruned, 1)
+  assert.equal(info.entries[0].originalSeq, 0)
+  assert.equal(info.entries[0].replacementSeq, null)
+  assert.equal(info.entries[0].toolName, null)
+  assert.ok(info.entries[0].savedTokens >= MIN_SAVED_TOKENS)
+  assert.equal(observe.session.appendCalls.length, 0, 'observe never appends events')
+  assert.equal(observe.session.events.length, 2, 'observe leaves the log unchanged')
+  assert.equal(observe.session.surface.nodes.length, 2, 'observe leaves the surface unchanged')
+  assert.equal(observe.infos.length, 1)
+  assert.ok(observe.logs.some(([level, message]) => level === 'info' && message.includes('would prune 1 old tool result')))
+
+  // Both flags on: apply is the active mode, not a double pass.
+  const both = makeManager({
+    entries,
+    cfgOverrides: { pruneToolResults: true, pruneToolResultsObserve: true, pruneToolResultKeepRecent: 1 },
+  })
+  const applied = await both.manager.maybePrune({ session: both.session }, {})
+  assert.ok(applied)
+  assert.equal(applied.observe, false)
+  assert.equal(applied.entries[0].replacementSeq > 0, true)
+  assert.ok(both.session.appendCalls.length >= 2)
+
+  // Observe still respects the threshold and never invents candidates on an empty surface.
+  const below = makeManager({
+    entries,
+    cfgOverrides: { pruneToolResults: false, pruneToolResultsObserve: true, pruneToolResultKeepRecent: 1 },
+    budget: { provider: 'p', model: 'm', totalTokens: 5000, contextWindow: 20000, remaining: 15000, usableWindow: 20000, completionReserve: 0 },
+  })
+  assert.equal(await below.manager.maybePrune({ session: below.session }, {}), null)
+  assert.equal(below.session.appendCalls.length, 0)
+})
+
+test('staged pruning: deeper levels fold smaller, tag the marker, and derive from pressure bands', () => {
+  assert.deepEqual(resolveConfig({}).pruneStaged, false)
+  assert.equal(resolveConfig({ pruneStaged: true }).pruneStaged, true)
+  assert.throws(() => resolveConfig({ pruneStaged: 'yes' }), /pruneStaged/)
+  assert.ok(PRUNE_LEVELS[2].maxChars < PRUNE_LEVELS[1].maxChars)
+  assert.ok(PRUNE_LEVELS[3].fraction < PRUNE_LEVELS[2].fraction)
+  assert.equal(computePruneTargetChars(100000, 1), 8000)
+  assert.equal(computePruneTargetChars(100000, 2), 4000)
+  assert.equal(computePruneTargetChars(100000, 3), 1500)
+  assert.equal(computePruneTargetChars(1000, 3), 400)
+  assert.equal(pruneLevelForPressure(8000, 7500, 9000), 1)
+  assert.equal(pruneLevelForPressure(8300, 7500, 9000), 2)
+  assert.equal(pruneLevelForPressure(9000, 7500, 9000), 3)
+  assert.equal(pruneLevelForPressure(7900, 7500, 9000, { overflow: true }), 3)
+  const lines = []
+  for (let i = 0; i < 300; i += 1) {
+    lines.push(`Tests ${i} passed in ${i}ms ${'x'.repeat(20)}`)
+    lines.push(`line ${i} ${'y'.repeat(40)}`)
+  }
+  const original = blocks(lines.join('\n'))
+  const l1 = pruneContentBlocks(original, { seq: 7, toolName: 'bash', minChars: 512, level: 1 })
+  const l2 = pruneContentBlocks(original, { seq: 7, toolName: 'bash', minChars: 512, level: 2 })
+  const l3 = pruneContentBlocks(original, { seq: 7, toolName: 'bash', minChars: 512, level: 3 })
+  assert.ok(l1 && l2 && l3)
+  assert.equal(l1.level, 1)
+  assert.equal(l2.level, 2)
+  assert.equal(l3.level, 3)
+  assert.ok(l3.charsAfter < l2.charsAfter && l2.charsAfter < l1.charsAfter)
+  assert.ok(l2.text.startsWith(PRUNE_MARKER_START) && l2.text.includes(' · L2'))
+  assert.ok(l3.text.startsWith(PRUNE_MARKER_START) && l3.text.includes(' · L3'))
+  assert.ok(isPrunedText(l3.text))
+  assert.ok(l3.text.includes('original seq 7'))
+  assert.ok(l3.text.includes('ctx_history read seqs=[7]'))
 })

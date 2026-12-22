@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SESSION_LEDGER_LIMIT, framedCheckpointTokenEstimate, mergeSessionLedger, windowAvailability } from '../lib/state.js'
+import { HANDOVER_ROUTE, SESSION_LEDGER_LIMIT, framedCheckpointTokenEstimate, mergeSessionLedger, registerHandoffRoute, windowAvailability } from '../lib/state.js'
 
 test('mergeSessionLedger moves the newest session last and bounds the ledger', () => {
   let ledger = {}
@@ -106,4 +106,71 @@ test('state route attaches HUD when getHud succeeds and silently omits it on fai
   assert.equal(withoutHud.body.ok, true)
   assert.equal('hud' in withoutHud.body, false)
   assert.equal(typeof withoutHud.body.archivable, 'boolean')
+})
+
+test('handoff route serves a read-only pack, rejects cross-site/malformed requests and contains failures', async () => {
+  const routes = []
+  const agent = { session: { id: 's-one' } }
+  const ctx = {
+    webServer: { register: (route) => { routes.push(route); return () => {} } },
+    agents: { get: (id) => (id === 's-one' ? agent : undefined) },
+    effect: (fn) => { fn(); return () => {} },
+  }
+  let built = 0
+  let throwNext = false
+  const deps = {
+    logger: { info() {}, warn() {} },
+    getHandoverPack: async (subject) => {
+      built += 1
+      if (throwNext) throw new Error('notes unreadable')
+      return { markdown: '# pack for ' + subject.session.id, generatedAt: '2026-12-21T00:00:00.000Z', readiness: { level: 'READY' } }
+    },
+  }
+  registerHandoffRoute(ctx, deps)
+  assert.equal(routes.length, 1)
+  assert.equal(routes[0].path, HANDOVER_ROUTE)
+  assert.equal(routes[0].kind, 'exact')
+  const call = async (opts = {}) => {
+    const { method = 'GET', url = '/dsh-longscroll/handoff?sessionId=s-one', headers = {} } = opts
+    let status = 0
+    let raw = ''
+    await routes[0].handler({ method, url, headers }, { writeHead(code) { status = code }, end(body) { raw = body } })
+    return { status, body: JSON.parse(raw) }
+  }
+  const ok = await call()
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.ok, true)
+  assert.equal(ok.body.markdown, '# pack for s-one')
+  assert.equal(ok.body.chars, 16)
+  assert.equal(ok.body.readiness, 'READY')
+  assert.equal(built, 1)
+  // Same-origin browser fetch headers pass; cross-site, cross-origin and unsupported methods do not.
+  assert.equal((await call({ headers: { 'sec-fetch-site': 'same-origin', origin: 'http://127.0.0.1:3080', host: '127.0.0.1:3080' } })).status, 200)
+  assert.equal((await call({ headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+  assert.equal((await call({ headers: { 'sec-fetch-site': 'same-site' } })).status, 403)
+  assert.equal((await call({ headers: { origin: 'http://evil.example' } })).status, 403)
+  assert.equal((await call({ headers: { origin: 'not a url' } })).status, 403)
+  assert.equal((await call({ method: 'POST' })).status, 405)
+  assert.equal((await call({ url: '/dsh-longscroll/handoff' })).status, 400)
+  assert.equal((await call({ url: '/dsh-longscroll/handoff?sessionId=nope' })).status, 404)
+  assert.equal(built, 2, 'rejected requests never invoke the builder')
+  throwNext = true
+  const failed = await call()
+  assert.equal(failed.status, 500)
+  assert.equal(failed.body.reason, 'handover-failed')
+  assert.equal((await call({ url: '/dsh-longscroll/handoff?sessionId=nope' })).status, 404)
+
+  const disabledRoutes = []
+  registerHandoffRoute({
+    webServer: { register: (route) => { disabledRoutes.push(route); return () => {} } },
+    agents: ctx.agents,
+    effect: (fn) => { fn(); return () => {} },
+  }, { ...deps, disabled: true })
+  let status = 0
+  let raw = ''
+  await disabledRoutes[0].handler({ method: 'GET', url: '/dsh-longscroll/handoff?sessionId=s-one', headers: {} }, {
+    writeHead(code) { status = code }, end(body) { raw = body },
+  })
+  assert.equal(status, 200)
+  assert.equal(JSON.parse(raw).reason, 'disabled')
 })

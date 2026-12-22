@@ -205,12 +205,58 @@ test('registerLongscrollCommand runs a queued busy request once the agent become
 test('parseLongscrollInput separates rollover, diagnostics, help and unknown input', () => {
   assert.deepEqual(parseLongscrollInput(''), { action: 'rollover' })
   assert.deepEqual(parseLongscrollInput('   '), { action: 'rollover' })
-  for (const action of ['status', 'why', 'stats', 'notes', 'help'])
+  for (const action of ['status', 'why', 'stats', 'notes', 'task', 'journal', 'help'])
     assert.deepEqual(parseLongscrollInput(' ' + action + ' '), { action })
   assert.deepEqual(parseLongscrollInput('?'), { action: 'help' })
   assert.deepEqual(parseLongscrollInput('--help'), { action: 'help' })
   assert.deepEqual(parseLongscrollInput('status extra'), { action: 'error' })
   assert.deepEqual(parseLongscrollInput('now'), { action: 'error' })
+})
+
+test('parseLongscrollInput supports handoff and only its --write flag', () => {
+  assert.deepEqual(parseLongscrollInput('handoff'), { action: 'handoff', write: false })
+  assert.deepEqual(parseLongscrollInput('  handoff   --write '), { action: 'handoff', write: true })
+  assert.deepEqual(parseLongscrollInput('handoff -w'), { action: 'handoff', write: true })
+  assert.deepEqual(parseLongscrollInput('handoff --write extra'), { action: 'error' })
+  assert.deepEqual(parseLongscrollInput('handoff --nope'), { action: 'error' })
+  assert.ok(USAGE.includes('handoff'))
+  assert.ok(USAGE.includes('task'))
+  assert.ok(USAGE.includes('journal'))
+})
+
+test('executeLongscroll handoff returns the markdown and --write persists it without calling compactNow', async () => {
+  let compactCalls = 0
+  let built = 0
+  const writes = []
+  const pack = {
+    markdown: '# 长卷交接单 / LongScroll Handover Pack\n\n## 1. 目标 / Goal\n- 任务: 修登录',
+    generatedAt: '2026-12-21T00:00:00.000Z',
+    readiness: { level: 'READY' },
+  }
+  const d = deps({
+    engine: { compactNow: async () => { compactCalls += 1; return result } },
+    buildHandover: async (agent) => { built += 1; assert.equal(agent.session.id, 's1'); return pack },
+    writeHandover: async (agent, value) => { writes.push({ sessionId: agent.session.id, value }); return '/home/u/.dsh/dsh-longscroll/handoffs/s1.md' },
+  })
+  const printed = await executeLongscroll(d, invocation({ rawInput: 'handoff' }))
+  assert.deepEqual(printed, { kind: 'success', text: pack.markdown })
+  const written = await executeLongscroll(d, invocation({ rawInput: 'handoff --write' }))
+  assert.equal(written.kind, 'success')
+  assert.ok(written.text.startsWith('✅ 交接单已写入：/home/u/.dsh/dsh-longscroll/handoffs/s1.md'))
+  assert.ok(written.text.includes(pack.markdown))
+  assert.equal(built, 2)
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].value, pack)
+  assert.equal(compactCalls, 0)
+  const missing = await executeLongscroll(deps(), invocation({ rawInput: 'handoff' }))
+  assert.equal(missing.kind, 'error')
+  assert.ok(missing.text.includes('交接单入口'))
+  const missingWriter = await executeLongscroll(deps({ buildHandover: async () => pack }), invocation({ rawInput: 'handoff --write' }))
+  assert.equal(missingWriter.kind, 'error')
+  assert.ok(missingWriter.text.includes('写入入口'))
+  const empty = await executeLongscroll(deps({ buildHandover: async () => null }), invocation({ rawInput: 'handoff' }))
+  assert.equal(empty.kind, 'error')
+  assert.ok(empty.text.includes('无法生成交接单'))
 })
 
 test('executeLongscroll diagnostics render HUD status/why/stats/notes and never call compactNow', async () => {
@@ -270,4 +316,31 @@ test('executeLongscroll diagnostics fail cleanly when the view is unavailable or
   const noNotes = await executeLongscroll(deps(), invocation({ rawInput: 'notes' }))
   assert.equal(noNotes.kind, 'error')
   assert.ok(noNotes.text.includes('笔记诊断入口'))
+})
+
+test('executeLongscroll task and journal are read-only and surface readable views', async () => {
+  const taskCalls = []
+  const journalCalls = []
+  const out = await executeLongscroll(deps({
+    getTaskCard: async (agent) => {
+      taskCalls.push(agent.session.id)
+      return { goal: 'G', pending: ['P'], sources: { goal: 'explicit', pending: 'explicit' }, todo: null }
+    },
+    getJournal: async (agent) => {
+      journalCalls.push(agent.session.id)
+      return { text: 'current journal: ...' }
+    },
+  }), invocation({ rawInput: 'task' }))
+  assert.equal(out.kind, 'success')
+  assert.ok(out.text.includes('Goal [explicit]: G'))
+  assert.ok(out.text.includes('Pending [explicit]: P'))
+  assert.deepEqual(taskCalls, ['s1'])
+
+  const journal = await executeLongscroll(deps({ getJournal: async () => ({ text: 'current journal: ...' }) }), invocation({ rawInput: 'journal' }))
+  assert.equal(journal.kind, 'success')
+  assert.ok(journal.text.includes('current journal'))
+  const missing = await executeLongscroll(deps(), invocation({ rawInput: 'task' }))
+  assert.equal(missing.kind, 'error')
+  const missingJournal = await executeLongscroll(deps(), invocation({ rawInput: 'journal' }))
+  assert.equal(missingJournal.kind, 'error')
 })

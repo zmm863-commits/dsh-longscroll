@@ -17,6 +17,8 @@ export interface LongscrollHudView {
   thresholdTokens: number
   forceAt: number
   thresholdRatio: number | null
+  thresholdOverride?: boolean
+  thresholdGlobalRatio?: number | null
   percentUsed: number | null
   toThreshold: number
   toForced: number
@@ -33,18 +35,34 @@ export interface LongscrollHudView {
   lastSkip: { reason: string; at: string | null } | null
   lastRefusal: { reason: string; at: string | null } | null
   pruning?: LongscrollPruningView
+  contextLedger?: LongscrollContextLedger | null
+  degeneration?: { available: boolean; level: 'none' | 'watch' | 'likely'; messagesScanned: number; linesScanned: number; topLineCount: number; top3Count: number; top3Ratio: number; repeatedRatio: number; uniqueLines: number }
   [key: string]: unknown
+}
+
+/** HUD 上下文账本（只读；构成/用量/Top/换窗增量）。 */
+export interface LongscrollContextLedger {
+  breakdown: { systemTokens: number; toolsTokens: number; messageTokens: number; totalTokens: number } | null
+  usage: { uncachedInputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; inputTokens: number; totalTokens: number; cacheHitPercent: number | null } | null
+  topToolOutputs: Array<{ seq: number | null; toolName: string | null; tokens: number; chars: number; isError: boolean }>
+  lastRollover: { at: string; trigger: string | null; shadowedEvents: number; shadowedTokens: number } | null
+  afterRollover: { uncachedInputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; inputTokens: number; totalTokens: number; cacheHitPercent: number | null } | null
+  sources?: { composition: string; usage: string; topToolOutputs: string }
 }
 
 /** 窗口内工具结果减重的 HUD 读数。 */
 export interface LongscrollPruningView {
   enabled: boolean
+  observeEnabled?: boolean
+  configured?: boolean
+  observeConfigured?: boolean
   passes: number
   resultsPruned: number
   tokensSavedEstimate: number
   charsRemoved: number
   lastAt: string | null
   lastMode: string | null
+  observe?: { passes: number; candidates: number; tokensWouldSaveEstimate: number; charsWouldRemove: number; lastAt: string | null }
 }
 
 /** 按钮可用性状态路由的 JSON 返回体。 */
@@ -123,6 +141,12 @@ export declare function readDraft(props: Pick<LongscrollCompactButtonProps, 'use
 /** 拉取按钮可用性状态；任何失败都返回 null（调用方 fail-open）。 */
 export declare function fetchWindowState(sessionId: string, signal?: AbortSignal): Promise<LongscrollWindowState | null>
 
+/** 拉取可复制的交接单（只读路由）；失败抛错。 */
+export declare function fetchHandover(sessionId: string, signal?: AbortSignal): Promise<{ ok: true; markdown: string; generatedAt?: string | null; chars?: number; readiness?: string | null }>
+
+/** 复制文本：优先 Clipboard API，失败时回退 textarea + execCommand。 */
+export declare function copyToClipboard(text: string): Promise<boolean>
+
 /** HUD 轮询间隔（毫秒）。 */
 export declare const HUD_POLL_MS: number
 
@@ -180,8 +204,11 @@ export interface LongscrollSettingsDraft {
   thresholdTokens: string
   notesDir: string
   pruneToolResults: boolean
+  pruneToolResultsObserve: boolean
   pruneToolResultMinChars: string
   pruneToolResultKeepRecent: string
+  pruneStaged: boolean
+  crossSessionJournal: boolean
 }
 
 /** 宿主 `GET /dsh-longscroll/settings` 返回体。 */

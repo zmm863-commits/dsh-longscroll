@@ -74,7 +74,7 @@ test('client module exposes apply/inject plus pure functions without touching th
   const { exports } = loadClient()
   assert.deepEqual([...exports.inject], ['slots'])
   assert.equal(typeof exports.apply, 'function')
-  for (const name of ['isInert', 'buttonTitle', 'runRollover', 'readDraft', 'fetchWindowState', 'hudSummary', 'hudDetails', 'hudPruningLabel', 'settingsDraftFromConfig', 'formatProviderThresholds', 'parseProviderThresholds', 'buildSettingsPatch', 'fetchSettingsState', 'postSettings', 'formatRatioPercent']) {
+  for (const name of ['isInert', 'buttonTitle', 'runRollover', 'readDraft', 'fetchWindowState', 'fetchHandover', 'copyToClipboard', 'hudSummary', 'hudDetails', 'hudPruningLabel', 'settingsDraftFromConfig', 'formatProviderThresholds', 'parseProviderThresholds', 'buildSettingsPatch', 'fetchSettingsState', 'postSettings', 'formatRatioPercent']) {
     assert.equal(typeof exports[name], 'function', `${name} should be exported for tests`)
   }
   assert.equal(exports.SETTINGS_ROUTE, '/dsh-longscroll/settings')
@@ -88,7 +88,7 @@ test('settings help: every row has a folded plain-language explanation', () => {
   const help = plain(exports.SETTINGS_HELP)
   const toggles = [
     'enabled', 'auto', 'keepCurrentTurn', 'autoContinue', 'continueOnTruncation',
-    'pruneToolResults', 'requireNotes', 'inlineNotes',
+    'pruneToolResults', 'pruneToolResultsObserve', 'requireNotes', 'inlineNotes',
   ]
   const inputs = [
     'thresholdRatio', 'thresholdTokens', 'minAddedTokens', 'fallbackBufferTokens',
@@ -460,8 +460,11 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
     thresholdTokens: 123456,
     notesDir: '/tmp/notes',
     pruneToolResults: true,
+    pruneToolResultsObserve: true,
     pruneToolResultMinChars: 2048,
     pruneToolResultKeepRecent: 4,
+    pruneStaged: true,
+    crossSessionJournal: false,
     retainRatio: 0.1,
   })
   assert.deepEqual(plain(draft), {
@@ -485,8 +488,11 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
     thresholdTokens: '123456',
     notesDir: '/tmp/notes',
     pruneToolResults: true,
+    pruneToolResultsObserve: true,
     pruneToolResultMinChars: '2048',
     pruneToolResultKeepRecent: '4',
+    pruneStaged: true,
+    crossSessionJournal: false,
   })
   assert.equal(exports.formatProviderThresholds(null), '')
   assert.equal(exports.formatProviderThresholds({}), '')
@@ -507,8 +513,11 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
   assert.equal(patch.inlineNotes, true)
   assert.equal(patch.notesDir, null)
   assert.equal(patch.pruneToolResults, true)
+  assert.equal(patch.pruneToolResultsObserve, true)
   assert.equal(patch.pruneToolResultMinChars, 2048)
   assert.equal(patch.pruneToolResultKeepRecent, 4)
+  assert.equal(patch.pruneStaged, true)
+  assert.equal(patch.crossSessionJournal, false)
   assert.equal(patch.keepCurrentTurn, false)
   assert.equal(patch.requireNotes, true)
   assert.throws(() => exports.buildSettingsPatch({ ...draft, thresholdRatio: 'abc' }), /必须是数字/)
@@ -529,6 +538,7 @@ test('settings helpers: draft conversion, provider parsing, patch building and v
   assert.equal(defaults.inlineNotes, false)
   assert.equal(defaults.notesDir, '')
   assert.equal(defaults.pruneToolResults, false)
+  assert.equal(defaults.pruneToolResultsObserve, false)
   assert.equal(defaults.pruneToolResultMinChars, '12000')
   assert.equal(defaults.pruneToolResultKeepRecent, '3')
 })
@@ -591,6 +601,13 @@ test('hudSummary hides when disabled/unmounted/hud absent and summarizes live st
       lastSkip: { reason: 'below threshold', at: '2026-12-18T00:59:00.000Z' },
       lastRefusal: null,
       pruning: { enabled: true, passes: 2, resultsPruned: 3, tokensSavedEstimate: 4321, charsRemoved: 15000, lastAt: '2026-12-18T01:05:00.000Z', lastMode: 'pressure' },
+      contextLedger: {
+        breakdown: { systemTokens: 1200, toolsTokens: 800, messageTokens: 3000 },
+        usage: { uncachedInputTokens: 100, cacheReadTokens: 300, cacheWriteTokens: 100, outputTokens: 50, inputTokens: 500, totalTokens: 550, cacheHitPercent: 60 },
+        topToolOutputs: [{ seq: 19, toolName: 'read', tokens: 12000, chars: 50000, isError: false }],
+        lastRollover: { at: '2026-12-18T01:00:00.000Z', trigger: 'pressure', shadowedEvents: 4, shadowedTokens: 900 },
+        afterRollover: { uncachedInputTokens: 10, cacheReadTokens: 90, cacheWriteTokens: 0, outputTokens: 5, inputTokens: 100, totalTokens: 105, cacheHitPercent: 90 },
+      },
     },
   }
   const summary = exports.hudSummary(state)
@@ -608,10 +625,17 @@ test('hudSummary hides when disabled/unmounted/hud absent and summarizes live st
   assert.ok(rows.some((row) => row.label === '最近跳过' && row.value.includes('below threshold')))
   assert.ok(rows.some((row) => row.label === '累计换窗' && row.value.includes('2 次') && row.value.includes('pressure')))
   assert.ok(rows.some((row) => row.label === '窗口内减重' && row.value.includes('开') && row.value.includes('3 个结果') && row.value.includes('4,321 tok')))
+  assert.ok(rows.some((row) => row.label === '上下文构成' && row.value.includes('系统 ~1,200') && row.value.includes('消息 ~3,000 tok')))
+  assert.ok(rows.some((row) => row.label === '缓存与用量' && row.value.includes('输入 500') && row.value.includes('缓存命中率 60%')))
+  assert.ok(rows.some((row) => row.label === '工具输出 Top' && row.value.includes('#19 read ~12,000 tok')))
+  assert.ok(rows.some((row) => row.label === '上次换窗' && row.value.includes('归档 4 条 / ~900 tok')))
+  assert.ok(rows.some((row) => row.label === '换窗后新增' && row.value.includes('缓存命中率 90%')))
   assert.equal(exports.hudPruningLabel(null), '关')
   assert.equal(exports.hudPruningLabel({ enabled: false }), '关')
   assert.ok(exports.hudPruningLabel({ enabled: false, resultsPruned: 2, tokensSavedEstimate: 200 }).includes('历史累计减重 2 个结果'))
   assert.ok(exports.hudPruningLabel({ enabled: true, resultsPruned: 0 }).includes('尚未触发'))
+  assert.ok(exports.hudPruningLabel({ enabled: false, observeEnabled: true, observe: { candidates: 0 } }).includes('观察中（不改内容）'))
+  assert.ok(exports.hudPruningLabel({ enabled: false, observeEnabled: true, observe: { candidates: 2, tokensWouldSaveEstimate: 300 } }).includes('若开启可减 2 个结果'))
   // fresh notes produce no warning tag; quiet band is communicated via data attribute only.
   const fresh = exports.hudSummary({ ...state, hud: { ...state.hud, band: 'quiet', percentUsed: 12, notes: { state: 'fresh' } } })
   assert.equal(fresh.noteMark, '')
