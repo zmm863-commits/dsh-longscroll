@@ -18,7 +18,7 @@
 
 - 单测 **250 项 / 31 文件通过**（新增阈值安全余量、旧失败场景回归、防抖不再越过触发线）；`host.test.mjs` 小窗口读数更新为 708 / 强制带 8900。
 - staging（`/tmp/ls-home7`，复制主实例 584,368-token 会话，真实 opencode-go，1.10.1 代码）：旧逻辑阈值 607,808 不换窗；修复后 `before send state` 虽因脚本查询返回 `ok:false` 但真实新请求在 pre-step 记录 `lastMeasure.totalTokens=584368 / thresholdTokens=542272`，立即触发 `compaction/summary`（window #14，归档 492,398 tokens），3 秒内收到模型回复 `STAGING_FIX_OK`。`engine-state.json` 与 `rollovers.jsonl` 同步记录了该次 pressure 换窗。
-- **发布**：本地包 `dsh-longscroll-1.10.1.tgz`；GitHub Release `v1.10.1` 与 Gitee Release `v1.10.1` 已发布（tag + 安装包资产）。npm 仍未成功发布：本机 npm 无认证；GitHub Actions `Publish to npm` 需先在 npmjs 为仓库配置 Trusted Publishing（1.10.0 时 run 50957399274 返回 E404）。
+- **发布**：本地包 `dsh-longscroll-1.10.1.tgz`；GitHub Release `v1.10.1` 与 Gitee Release `v1.10.1` 已发布（tag + 安装包资产）。npm 1.10.1 已通过 GitHub Actions Trusted Publishing 发布成功（配置 npmjs Trusted Publisher 后，重跑 run 50964742485 成功；`latest=1.10.1`，registry tarball shasum `9559226fefe68c1f995c8f09da8ccb5274a28328`）。
 ## 1.10.0 — 2026-12-22（任务卡、跨会话 journal、分级减重与 HUD 编辑）
 
 ### 任务卡 / 工作图（零模型）
