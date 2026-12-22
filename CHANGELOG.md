@@ -24,6 +24,7 @@
 - **窗口覆盖**：通过设置接口写入 `windowTokens: {"opencode-go/deepseek-v4.1-flash": 20000}` 并等待热重载，state 路由返回 `contextWindow: 20000 / declaredWindow: 1000000 / windowSource: "override"`，恢复配置后返回 `1000000 / host`。
 - 截图全部用 1.11.0 staging 重拍：`screenshots/settings.png`（870×4323，41 项全页）、`screenshots/hud-popover.png`（1002×670，含费用 / 退化守卫 / 上下文税 / 复盘与「在新会话继续」按钮）、`screenshots/prune-settings.png`（576×1101，含实体感知剪枝、自动召回、自动骨架笔记，问号说明展开）、`screenshots/button.png`（1612×280）。
 - 未验证：真实 provider 超窗后的会话内校准（仅单测覆盖 `measureBudget` 的 `sessionWindowFor` 路径与设置/状态展示）；`retainRecentTokens` 的自动压力路径仅单测覆盖，未在 staging 用真实压力触发；DSH 0.3.0-rc.4 仍未验证。
+- **发布（2026-12-22）**：GitHub Release [`v1.11.0`](https://github.com/zmm863-commits/dsh-longscroll/releases/tag/v1.11.0)（GitHub `main` 快照提交 `72140e15`；本地 / Gitee 提交 `00cd49a`；资产 `dsh-longscroll-1.11.0.tgz` 1,447,945 字节，SHA-256 `840709849d63359a26e2dc1799aecd4030145775bf78e5256b0e6b406539c09f`）；Gitee Release [`v1.11.0`](https://gitee.com/paopaocat/dsh-longscroll/releases/tag/v1.11.0)（资产下载 SHA-256 与 GitHub 一致）；npm `dsh-longscroll@1.11.0` 经 GitHub Actions Trusted Publishing（run `51027660247`，5 个步骤全部 success）发布，registry `dist-tags.latest=1.11.0`，tarball shasum `d370f4dbaf717e278567aaa79cb3878b7f9622b0`（76 文件、unpacked 2,249,492 字节）。主实例 `/dsh/profiles/web/node_modules/dsh-longscroll` 已替换为 1.11.0，旧版备份 `/dsh/backups/dsh-longscroll-1.10.1-before-1.11.0-20261222T095832Z`；运行中进程下次重新加载 / 重启后加载 1.11.0。
 
 ### 设计取舍
 
